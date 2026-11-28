@@ -215,24 +215,45 @@ export const StorePage: React.FC<StorePageProps> = ({
 
   // Sync external backend values (diamonds, lives, xp, shield) directly to store state whenever they change
   useEffect(() => {
-    setStoreState((prev) => {
-      const nextGems = typeof diamonds === "number" ? diamonds : (gamificationState?.diamonds ?? prev.gems);
-      const nextLives = typeof lives === "number" ? lives : prev.lives;
-      const nextXp = typeof xp === "number" ? xp : (gamificationState?.xp ?? prev.xp);
-      const nextShield = typeof shield === "number" ? shield : prev.shield;
+    const nextGems = typeof diamonds === "number" ? diamonds : (gamificationState?.diamonds ?? 0);
+    const nextLives = typeof lives === "number" ? lives : 5;
+    const nextXp = typeof xp === "number" ? xp : (gamificationState?.xp ?? 0);
+    const nextShield = typeof shield === "number" ? shield : 0;
 
-      DRef.current.gems = nextGems;
-      DRef.current.lives = nextLives;
-      DRef.current.xp = nextXp;
-      DRef.current.shield = nextShield;
+    DRef.current.gems = nextGems;
+    DRef.current.lives = nextLives;
+    DRef.current.xp = nextXp;
+    DRef.current.shield = nextShield;
 
-      setDispCounters({
-        gems: Math.round(nextGems),
+    const roundedGems = Math.round(nextGems);
+    const roundedXp = Math.round(nextXp);
+
+    setDispCounters((prev) => {
+      if (
+        prev.gems === roundedGems &&
+        prev.lives === nextLives &&
+        prev.xp === roundedXp &&
+        prev.shield === nextShield
+      ) {
+        return prev;
+      }
+      return {
+        gems: roundedGems,
         lives: nextLives,
-        xp: Math.round(nextXp),
+        xp: roundedXp,
         shield: nextShield,
-      });
+      };
+    });
 
+    setStoreState((prev) => {
+      if (
+        prev.gems === nextGems &&
+        prev.lives === nextLives &&
+        prev.xp === nextXp &&
+        prev.shield === nextShield
+      ) {
+        return prev;
+      }
       return {
         ...prev,
         gems: nextGems,

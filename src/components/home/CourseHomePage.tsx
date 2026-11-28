@@ -166,7 +166,20 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
     let isMounted = true;
     const syncLives = async () => {
       const state = await fetchOrCreateUserLives("");
-      if (isMounted) setUserLivesState(state);
+      if (isMounted) {
+        setUserLivesState((prev) => {
+          if (
+            prev.currentLives === state.currentLives &&
+            prev.maxLives === state.maxLives &&
+            prev.isFull === state.isFull &&
+            prev.secondsUntilNextLife === state.secondsUntilNextLife &&
+            prev.formattedCountdown === state.formattedCountdown
+          ) {
+            return prev;
+          }
+          return state;
+        });
+      }
     };
 
     syncLives();
@@ -567,16 +580,21 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
     const effectiveTrack = trackOverride || activeTrack;
     const strLevelId = String(levelId);
 
-    // 1. Check for GenAI character storyline lesson (Aiden, Lumi & Vex sliding reader + Vex quiz challenge)
+    // 1. Check for GenAI character storyline lesson (Aiden, Lumi & Vex interactive theory player + Vex quiz challenge)
     let genaiLesson = getGenAILessonById(numLevelId);
-    if (!genaiLesson && (selectedCourseId === "generative_ai" || courseId === "generative_ai" || (numLevelId >= 1 && numLevelId <= 80))) {
-      const idx = numLevelId >= 700 ? (numLevelId % 100) - 1 : numLevelId - 1;
+    if (!genaiLesson && (selectedCourseId === "generative_ai" || courseId === "generative_ai" || (numLevelId >= 1 && numLevelId <= 125))) {
       if (numLevelId >= 900) {
-        genaiLesson = RAG_LESSONS[idx] || RAG_LESSONS[0];
+        genaiLesson = RAG_LESSONS[(numLevelId % 100) - 1] || RAG_LESSONS[0];
       } else if (numLevelId >= 800) {
-        genaiLesson = FINE_TUNING_LESSONS[idx] || FINE_TUNING_LESSONS[0];
-      } else {
-        genaiLesson = PROMPT_ENGINEERING_LESSONS[idx] || PROMPT_ENGINEERING_LESSONS[0];
+        genaiLesson = FINE_TUNING_LESSONS[(numLevelId % 100) - 1] || FINE_TUNING_LESSONS[0];
+      } else if (numLevelId >= 700) {
+        genaiLesson = PROMPT_ENGINEERING_LESSONS[(numLevelId % 100) - 1] || PROMPT_ENGINEERING_LESSONS[0];
+      } else if (numLevelId >= 82 && numLevelId <= 125) {
+        genaiLesson = RAG_LESSONS[numLevelId - 82] || RAG_LESSONS[0];
+      } else if (numLevelId >= 41 && numLevelId <= 81) {
+        genaiLesson = FINE_TUNING_LESSONS[numLevelId - 41] || FINE_TUNING_LESSONS[0];
+      } else if (numLevelId >= 1 && numLevelId <= 40) {
+        genaiLesson = PROMPT_ENGINEERING_LESSONS[numLevelId - 1] || PROMPT_ENGINEERING_LESSONS[0];
       }
     }
 
