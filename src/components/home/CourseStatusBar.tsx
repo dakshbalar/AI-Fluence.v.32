@@ -23,6 +23,7 @@ interface CourseStatusBarProps {
   onOpenDiamonds?: () => void;
   onOpenXp?: () => void;
   onBackToApp?: () => void;
+  hasUnclaimedLoginBonus?: boolean;
   activeNavTab?: BottomNavTab;
   onSelectNavTab?: (tab: BottomNavTab) => void;
   onOpenSpinWheel?: () => void;
@@ -32,12 +33,14 @@ interface CourseStatusBarProps {
 }
 
 export const CourseStatusBar: React.FC<CourseStatusBarProps> = ({
+  streakDays = 0,
   trophiesCount = 0,
   diamondsCount = 0,
   playsCount = 0,
   xpCount = 0,
   themeColor = "blue",
-  isStoreActive = false,
+  hasUnclaimedLoginBonus = false,
+  onOpenStreak,
   onOpenTrophies,
   onOpenPlays,
   onOpenDiamonds,
@@ -183,18 +186,37 @@ const THEME_CONFIG: Record<
         }}
       />
 
+      {/* Streak & Daily Rewards Pill (.st.sr) */}
+      <motion.button
+        whileHover={{ scale: 1.02 }}
+        whileTap={{ scale: 0.95 }}
+        onClick={onOpenStreak}
+        className="st sr relative flex-1 min-w-0 flex items-center justify-center gap-1 h-[48px] sm:h-[50px] rounded-full border-2 border-[color-mix(in_srgb,#FF9A1F_45%,transparent)] bg-[radial-gradient(circle_at_50%_0,color-mix(in_srgb,#FF9A1F_28%,transparent),transparent_75%)] bg-[#0a1226] shadow-[0_0_18px_rgba(255,154,31,0.3),inset_0_-6px_12px_rgba(0,0,0,.35)] font-bold text-[clamp(.72rem,3vw,1rem)] text-[#D7E2EA] cursor-pointer px-1.5 sm:px-2 z-10"
+        title={`Daily Streak: ${streakDays} Days — Tap for Daily Rewards & Spin Wheel`}
+        id="pst"
+      >
+        <span className="text-sm sm:text-base leading-none shrink-0" aria-hidden="true">🔥</span>
+        <span className="font-kanit font-bold tracking-tighter whitespace-nowrap">{streakDays}</span>
+        {hasUnclaimedLoginBonus && (
+          <span
+            className="absolute -top-0.5 right-1 w-2.5 h-2.5 rounded-full bg-[#4FA3FF] ring-2 ring-[#050c1c] animate-pulse"
+            aria-label="Daily login bonus unclaimed"
+          />
+        )}
+      </motion.button>
+
       {/* Trophies Pill (.st.tr) */}
       <motion.button
         whileHover={{ scale: 1.02 }}
         whileTap={{ scale: 0.95 }}
         onClick={onOpenTrophies}
-        className="st tr flex-1 min-w-0 flex items-center justify-center gap-1 h-[50px] rounded-full border-2 border-[color-mix(in_srgb,#FFC62E_40%,transparent)] bg-[radial-gradient(circle_at_50%_0,color-mix(in_srgb,#FFC62E_28%,transparent),transparent_75%)] bg-[#0a1226] shadow-[0_0_18px_rgba(255,198,46,0.3),inset_0_-6px_12px_rgba(0,0,0,.35)] font-bold text-[clamp(.75rem,3.2vw,1rem)] text-[#D7E2EA] cursor-pointer px-2 z-10"
+        className="st tr flex-1 min-w-0 flex items-center justify-center gap-1 h-[48px] sm:h-[50px] rounded-full border-2 border-[color-mix(in_srgb,#FFC62E_40%,transparent)] bg-[radial-gradient(circle_at_50%_0,color-mix(in_srgb,#FFC62E_28%,transparent),transparent_75%)] bg-[#0a1226] shadow-[0_0_18px_rgba(255,198,46,0.3),inset_0_-6px_12px_rgba(0,0,0,.35)] font-bold text-[clamp(.72rem,3vw,1rem)] text-[#D7E2EA] cursor-pointer px-1.5 sm:px-2 z-10"
         style={{ "--g": "#FFC62E" } as any}
         title={`Trophies: ${trophiesCount.toLocaleString()}`}
         id="tp"
       >
-        <i className="w-[22px] h-[22px] flex items-center justify-center shrink-0">
-          <StoreIcon id="trophy" size={22} />
+        <i className="w-[20px] h-[20px] sm:w-[22px] sm:h-[22px] flex items-center justify-center shrink-0">
+          <StoreIcon id="trophy" size={20} />
         </i>
         <span className="font-kanit font-bold tracking-tighter whitespace-nowrap">{trophiesCount.toLocaleString()}</span>
       </motion.button>
@@ -204,13 +226,13 @@ const THEME_CONFIG: Record<
         whileHover={{ scale: 1.02 }}
         whileTap={{ scale: 0.95 }}
         onClick={onOpenDiamonds}
-        className="st gm flex-1 min-w-0 flex items-center justify-center gap-1 h-[50px] rounded-full border-2 border-[color-mix(in_srgb,#4FA3FF_40%,transparent)] bg-[radial-gradient(circle_at_50%_0,color-mix(in_srgb,#4FA3FF_28%,transparent),transparent_75%)] bg-[#0a1226] shadow-[0_0_18px_rgba(79,163,255,0.3),inset_0_-6px_12px_rgba(0,0,0,.35)] font-bold text-[clamp(.75rem,3.2vw,1rem)] text-[#D7E2EA] cursor-pointer px-2 z-10"
+        className="st gm flex-1 min-w-0 flex items-center justify-center gap-1 h-[48px] sm:h-[50px] rounded-full border-2 border-[color-mix(in_srgb,#4FA3FF_40%,transparent)] bg-[radial-gradient(circle_at_50%_0,color-mix(in_srgb,#4FA3FF_28%,transparent),transparent_75%)] bg-[#0a1226] shadow-[0_0_18px_rgba(79,163,255,0.3),inset_0_-6px_12px_rgba(0,0,0,.35)] font-bold text-[clamp(.72rem,3vw,1rem)] text-[#D7E2EA] cursor-pointer px-1.5 sm:px-2 z-10"
         style={{ "--g": "#4FA3FF" } as any}
         title={`Gems: ${diamondsCount.toLocaleString()}`}
         id="pg"
       >
-        <i className="w-[22px] h-[22px] flex items-center justify-center shrink-0">
-          <StoreIcon id="gem" size={22} />
+        <i className="w-[20px] h-[20px] sm:w-[22px] sm:h-[22px] flex items-center justify-center shrink-0">
+          <StoreIcon id="gem" size={20} />
         </i>
         <span className="font-kanit font-bold tracking-tighter whitespace-nowrap">{diamondsCount.toLocaleString()}</span>
       </motion.button>
@@ -220,13 +242,13 @@ const THEME_CONFIG: Record<
         whileHover={{ scale: 1.02 }}
         whileTap={{ scale: 0.95 }}
         onClick={onOpenPlays}
-        className="st hr flex-1 min-w-0 flex items-center justify-center gap-1 h-[50px] rounded-full border-2 border-[color-mix(in_srgb,#FF4B5C_40%,transparent)] bg-[radial-gradient(circle_at_50%_0,color-mix(in_srgb,#FF4B5C_28%,transparent),transparent_75%)] bg-[#0a1226] shadow-[0_0_18px_rgba(255,75,92,0.3),inset_0_-6px_12px_rgba(0,0,0,.35)] font-bold text-[clamp(.75rem,3.2vw,1rem)] text-[#D7E2EA] cursor-pointer px-2 z-10"
+        className="st hr flex-1 min-w-0 flex items-center justify-center gap-1 h-[48px] sm:h-[50px] rounded-full border-2 border-[color-mix(in_srgb,#FF4B5C_40%,transparent)] bg-[radial-gradient(circle_at_50%_0,color-mix(in_srgb,#FF4B5C_28%,transparent),transparent_75%)] bg-[#0a1226] shadow-[0_0_18px_rgba(255,75,92,0.3),inset_0_-6px_12px_rgba(0,0,0,.35)] font-bold text-[clamp(.72rem,3vw,1rem)] text-[#D7E2EA] cursor-pointer px-1.5 sm:px-2 z-10"
         style={{ "--g": "#FF4B5C" } as any}
         title={`Lives: ${playsCount}/5`}
         id="ph"
       >
-        <i className="w-[22px] h-[22px] flex items-center justify-center shrink-0">
-          <StoreIcon id="heart" size={22} />
+        <i className="w-[20px] h-[20px] sm:w-[22px] sm:h-[22px] flex items-center justify-center shrink-0">
+          <StoreIcon id="heart" size={20} />
         </i>
         <span className="font-kanit font-bold tracking-tighter whitespace-nowrap">{playsCount}/5</span>
       </motion.button>
@@ -236,13 +258,13 @@ const THEME_CONFIG: Record<
         whileHover={{ scale: 1.02 }}
         whileTap={{ scale: 0.95 }}
         onClick={onOpenXp}
-        className="st xp flex-1 min-w-0 flex items-center justify-center gap-1 h-[50px] rounded-full border-2 border-[color-mix(in_srgb,#2f7bff_40%,transparent)] bg-[radial-gradient(circle_at_50%_0,color-mix(in_srgb,#2f7bff_28%,transparent),transparent_75%)] bg-[#0a1226] shadow-[0_0_18px_rgba(47,123,255,0.3),inset_0_-6px_12px_rgba(0,0,0,.35)] font-bold text-[clamp(.75rem,3.2vw,1rem)] text-[#D7E2EA] cursor-pointer px-2 z-10"
+        className="st xp flex-1 min-w-0 flex items-center justify-center gap-1 h-[48px] sm:h-[50px] rounded-full border-2 border-[color-mix(in_srgb,#2f7bff_40%,transparent)] bg-[radial-gradient(circle_at_50%_0,color-mix(in_srgb,#2f7bff_28%,transparent),transparent_75%)] bg-[#0a1226] shadow-[0_0_18px_rgba(47,123,255,0.3),inset_0_-6px_12px_rgba(0,0,0,.35)] font-bold text-[clamp(.72rem,3vw,1rem)] text-[#D7E2EA] cursor-pointer px-1.5 sm:px-2 z-10"
         style={{ "--g": "#2f7bff" } as any}
         title={`XP: ${xpCount.toLocaleString()}`}
         id="px"
       >
-        <i className="w-[22px] h-[22px] flex items-center justify-center shrink-0">
-          <StoreIcon id="xp" size={22} />
+        <i className="w-[20px] h-[20px] sm:w-[22px] sm:h-[22px] flex items-center justify-center shrink-0">
+          <StoreIcon id="xp" size={20} />
         </i>
         <span className="font-kanit font-bold tracking-tighter whitespace-nowrap">{xpCount.toLocaleString()}</span>
       </motion.button>

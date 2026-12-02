@@ -9,6 +9,7 @@ import {
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { getTodayStr, getYesterdayStr } from "../utils/gamificationStore";
+import { syncExternalStreakToLoginService } from "./dailyLoginAndStreakService";
 
 export enum OperationType {
   CREATE = 'create',
@@ -232,6 +233,15 @@ export async function fetchOrCreateStudentDailyQuests(
   }
 }
 
+export const DAILY_QUESTS_STORAGE_KEY = "aifluence_quests_daily_v5";
+export const DAILY_QUESTS_UPDATED_EVENT = "aifluence-daily-quests-updated";
+
+export function emitDailyQuestsUpdated(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(DAILY_QUESTS_UPDATED_EVENT));
+  }
+}
+
 /**
  * Save updated student daily quests list to Firestore
  */
@@ -246,6 +256,11 @@ export async function saveStudentDailyQuests(
   const allMandatoryDone = quests
     .filter((q) => q.isMandatory)
     .every((q) => q.p >= q.g);
+
+  try {
+    localStorage.setItem(DAILY_QUESTS_STORAGE_KEY, JSON.stringify(quests));
+  } catch {}
+  emitDailyQuestsUpdated();
 
   try {
     const docRef = doc(db, "student_daily_quests", docId);
@@ -263,6 +278,97 @@ export async function saveStudentDailyQuests(
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export interface SyncedDailyQuestsSummary {
+  quests: FirebaseQuestItem[];
+  doneCount: number;
+  totalCount: number;
+  hasUnclaimedReward: boolean;
+  activeMinutes: number;
+  assessmentCompleted: boolean;
+}
+
+/**
+ * Single source of truth for Daily Quests across QuestsPage and FullLearningMap
+ */
+export async function loadSyncedDailyQuests(
+  userId: string,
+  courseId?: string,
+  liveActiveMinutes: number = 0
+): Promise<SyncedDailyQuestsSummary> {
+  let localQuests: FirebaseQuestItem[] = [];
+  try {
+    const rawLocal = localStorage.getItem(DAILY_QUESTS_STORAGE_KEY);
+    if (rawLocal) localQuests = JSON.parse(rawLocal);
+  } catch {}
+
+  try {
+    const [studentQuestDoc, activityDoc] = await Promise.all([
+      fetchOrCreateStudentDailyQuests(userId, courseId),
+      fetchOrCreateDailyActivity(userId),
+    ]);
+
+    const effectiveMinutes = Math.max(activityDoc.activeMinutes || 0, liveActiveMinutes || 0);
+    const assessmentDone = Boolean(activityDoc.assessmentCompleted);
+
+    const syncedQuests: FirebaseQuestItem[] = (studentQuestDoc.quests || []).map((q) => {
+      let currentP = q.p;
+      const cat = (q.category || "").toLowerCase();
+      const localMatch = localQuests.find((lq) => lq.id === q.id || lq.category === q.category);
+      if (localMatch && localMatch.p > currentP) {
+        currentP = localMatch.p;
+      }
+
+      if (cat === "time") {
+        currentP = Math.max(currentP, effectiveMinutes);
+      } else if (cat === "lessons" && (activityDoc.lessonsCompleted || 0) > 0) {
+        currentP = Math.max(currentP, activityDoc.lessonsCompleted);
+      } else if (cat === "assessment" && assessmentDone) {
+        currentP = q.g;
+      }
+
+      return {
+        ...q,
+        p: Math.min(q.g, currentP),
+        claimed: Boolean(q.claimed || localMatch?.claimed),
+      };
+    });
+
+    try {
+      localStorage.setItem(DAILY_QUESTS_STORAGE_KEY, JSON.stringify(syncedQuests));
+    } catch {}
+
+    const doneCount = syncedQuests.filter((q) => q.p >= q.g).length;
+    const hasUnclaimedReward = syncedQuests.some((q) => q.p >= q.g && !q.claimed);
+
+    return {
+      quests: syncedQuests,
+      doneCount,
+      totalCount: syncedQuests.length,
+      hasUnclaimedReward,
+      activeMinutes: effectiveMinutes,
+      assessmentCompleted: assessmentDone,
+    };
+  } catch {
+    const fallback = localQuests.length > 0 ? localQuests : generatePersonalizedDailyQuests(userId, courseId);
+    const syncedFallback = fallback.map((q) => {
+      const cat = (q.category || "").toLowerCase();
+      const nextP = cat === "time" ? Math.max(q.p || 0, liveActiveMinutes || 0) : q.p || 0;
+      return { ...q, p: Math.min(q.g, nextP) };
+    });
+    const doneCount = syncedFallback.filter((q) => q.p >= q.g).length;
+    const hasUnclaimedReward = syncedFallback.some((q) => q.p >= q.g && !q.claimed);
+
+    return {
+      quests: syncedFallback,
+      doneCount,
+      totalCount: syncedFallback.length,
+      hasUnclaimedReward,
+      activeMinutes: liveActiveMinutes || 0,
+      assessmentCompleted: false,
+    };
   }
 }
 
@@ -455,7 +561,10 @@ export async function verifyAndRecordDailyStreak(
       doc(db, "users", userId),
       {
         streak: newStreak,
+        currentStreak: newStreak,
+        highestStreak,
         lastActiveDate: today,
+        lastStreakDate: today,
         updatedAt: new Date().toISOString()
       },
       { merge: true }
@@ -463,6 +572,8 @@ export async function verifyAndRecordDailyStreak(
   } catch (e) {
     handleFirestoreError(e, OperationType.WRITE, userPath);
   }
+
+  syncExternalStreakToLoginService(userId, newStreak, today);
 
   return {
     requirementsMet: true,

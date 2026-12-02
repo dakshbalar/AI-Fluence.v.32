@@ -4,15 +4,17 @@ import { useGamification, GamificationState } from "../../utils/gamificationStor
 import { auth } from "../../firebase";
 import { loadStoredStudentProfile } from "../../utils/engagementStore";
 import {
-  fetchOrCreateStudentDailyQuests,
   saveStudentDailyQuests,
-  fetchOrCreateDailyActivity,
   verifyAndRecordDailyStreak,
   getDaysInMonth,
   fetchStudentMonthlyQuestProgress,
   recordMonthlyQuestDayCompletion,
-  FirebaseQuestItem
+  loadSyncedDailyQuests,
+  DAILY_QUESTS_STORAGE_KEY,
+  DAILY_QUESTS_UPDATED_EVENT,
+  emitDailyQuestsUpdated,
 } from "../../services/dailyQuestService";
+import { activeTimeTracker } from "../../services/activeTimeTracker";
 
 export interface QuestItem {
   id: string;
@@ -26,7 +28,7 @@ export interface QuestItem {
   category?: string;
 }
 
-const STORAGE_KEY_DAILY = "aifluence_quests_daily_v5";
+const STORAGE_KEY_DAILY = DAILY_QUESTS_STORAGE_KEY;
 const STORAGE_KEY_LIFE = "aifluence_quests_life_v5";
 const STORAGE_KEY_QP = "aifluence_monthly_qp_v5";
 
@@ -207,70 +209,45 @@ export const QuestsPage: React.FC<QuestsPageProps> = ({
     }
   });
 
-  // Fetch or initialize personalised daily quests and activity stats from Firebase
+  // Fetch or initialize personalised daily quests and activity stats from Firebase (single shared sync)
   useEffect(() => {
     let isMounted = true;
     const initFirebaseDailyQuests = async () => {
       try {
-        const studentQuestDoc = await fetchOrCreateStudentDailyQuests(currentUserId, courseId);
-        const activityDoc = await fetchOrCreateDailyActivity(currentUserId);
-
-        // Fetch monthly progress for current month (November 2026 = index 10)
-        const monthProgress = await fetchStudentMonthlyQuestProgress(currentUserId, 2026, 10);
+        const [summary, monthProgress] = await Promise.all([
+          loadSyncedDailyQuests(currentUserId, courseId, activeTimeTracker.getActiveMinutes()),
+          fetchStudentMonthlyQuestProgress(currentUserId, 2026, 10),
+        ]);
 
         if (isMounted) {
-          setActiveMinutes(activityDoc.activeMinutes || 0);
-          setAssessmentCompleted(Boolean(activityDoc.assessmentCompleted));
+          setActiveMinutes(summary.activeMinutes);
+          setAssessmentCompleted(summary.assessmentCompleted);
           setMonthlyQP(monthProgress.completedDays || 0);
 
-          // Check local storage quest overrides if present
-          let localQuests: QuestItem[] = [];
-          try {
-            const rawLocal = localStorage.getItem(STORAGE_KEY_DAILY);
-            if (rawLocal) localQuests = JSON.parse(rawLocal);
-          } catch (e) {}
-
-          // Merge activity metrics & local progress into live daily quests progress
-          const syncedQuests = (studentQuestDoc.quests || []).map((q) => {
-            let currentP = q.p;
-            const cat = (q.category || "").toLowerCase();
-            const localMatch = localQuests.find((lq) => lq.id === q.id || lq.category === q.category);
-            if (localMatch && localMatch.p > currentP) {
-              currentP = localMatch.p;
-            }
-
-            if (cat === "time") {
-              currentP = Math.max(currentP, activityDoc.activeMinutes || 0);
-            } else if (cat === "lessons" && activityDoc.lessonsCompleted > 0) {
-              currentP = Math.max(currentP, activityDoc.lessonsCompleted);
-            } else if (cat === "assessment" && activityDoc.assessmentCompleted) {
-              currentP = q.g;
-            }
-
-            return {
-              id: q.id,
-              t: q.t,
-              d: q.d,
-              p: Math.min(q.g, currentP),
-              g: q.g,
-              r: q.r,
-              claimed: Boolean(q.claimed || localMatch?.claimed),
-              isMandatory: Boolean(q.isMandatory),
-              category: q.category
-            };
-          });
+          const syncedQuests: QuestItem[] = summary.quests.map((q) => ({
+            id: q.id,
+            t: q.t,
+            d: q.d,
+            p: Math.min(q.g, q.p),
+            g: q.g,
+            r: q.r,
+            claimed: Boolean(q.claimed),
+            isMandatory: Boolean(q.isMandatory),
+            category: q.category,
+          }));
 
           setDailyQuests(syncedQuests);
           try {
             localStorage.setItem(STORAGE_KEY_DAILY, JSON.stringify(syncedQuests));
           } catch {}
+          emitDailyQuestsUpdated();
 
           // Automatically verify streak completion against requirements
           const streakCheck = await verifyAndRecordDailyStreak(
             currentUserId,
             syncedQuests,
-            activityDoc.activeMinutes || 0,
-            Boolean(activityDoc.assessmentCompleted)
+            summary.activeMinutes,
+            summary.assessmentCompleted
           );
 
           if (streakCheck.streakUpdated) {
@@ -293,8 +270,20 @@ export const QuestsPage: React.FC<QuestsPageProps> = ({
     };
 
     initFirebaseDailyQuests();
+
+    const handleExternalSync = () => {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_DAILY);
+        if (raw && isMounted) {
+          setDailyQuests(JSON.parse(raw));
+        }
+      } catch {}
+    };
+    window.addEventListener(DAILY_QUESTS_UPDATED_EVENT, handleExternalSync);
+
     return () => {
       isMounted = false;
+      window.removeEventListener(DAILY_QUESTS_UPDATED_EVENT, handleExternalSync);
     };
   }, [currentUserId, courseId]);
 
@@ -327,6 +316,7 @@ export const QuestsPage: React.FC<QuestsPageProps> = ({
       try {
         localStorage.setItem(STORAGE_KEY_DAILY, JSON.stringify(updated));
       } catch {}
+      emitDailyQuestsUpdated();
 
       // Sync to Firebase
       saveStudentDailyQuests(currentUserId, updated).catch(console.warn);
@@ -391,6 +381,7 @@ export const QuestsPage: React.FC<QuestsPageProps> = ({
         try {
           localStorage.setItem(STORAGE_KEY_DAILY, JSON.stringify(updated));
         } catch {}
+        emitDailyQuestsUpdated();
         saveStudentDailyQuests(currentUserId, updated).catch(console.warn);
       }
       onShowToast?.(`📣 Shared to class feed! (${streakVal}-Day Streak)`);
@@ -449,6 +440,7 @@ export const QuestsPage: React.FC<QuestsPageProps> = ({
       try {
         localStorage.setItem(STORAGE_KEY_DAILY, JSON.stringify(updated));
       } catch {}
+      emitDailyQuestsUpdated();
       saveStudentDailyQuests(currentUserId, updated).catch(console.warn);
     } else {
       setLifetimeQuests(updated);

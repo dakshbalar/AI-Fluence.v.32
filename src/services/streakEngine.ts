@@ -3,6 +3,7 @@ import { auth, db } from "../firebase";
 import { cleanFirestoreData, loadStoredStudentProfile, saveProfile } from "../utils/engagementStore";
 import { getTodayDateStr, activeLearningTracker, DailyActivityData } from "./activeLearningTracker";
 import { fetchOrCreateStudentDailyQuests, StudentQuestAssignment } from "./dailyQuestGenerator";
+import { resolveActiveUid, syncExternalStreakToLoginService } from "./dailyLoginAndStreakService";
 
 export type StreakState = "Not Started" | "In Progress" | "Almost There" | "Completed" | "Missed";
 
@@ -53,7 +54,7 @@ export function getYesterdayDateStr(): string {
 
 export async function evaluateDailyStreakStatus(): Promise<DailyStreakEvaluation> {
   const dateStr = getTodayDateStr();
-  const uid = auth.currentUser?.uid || "guest_user";
+  const uid = resolveActiveUid();
 
   const quests: StudentQuestAssignment[] = await fetchOrCreateStudentDailyQuests();
   const activity: DailyActivityData = activeLearningTracker.getDailyActivityData();
@@ -110,12 +111,28 @@ export async function evaluateDailyStreakStatus(): Promise<DailyStreakEvaluation
 }
 
 export function getStoredStreakData(uid: string): StudentStreakData {
+  let loginServiceLearningStreak = 0;
+  let loginServiceBestStreak = 0;
+  let loginServiceLastDone = "";
+  let loginServiceTotalDays = 0;
+
+  try {
+    const rawLogin = localStorage.getItem(`aifluence_daily_login_streak_v2_${uid}`);
+    if (rawLogin) {
+      const parsedLogin = JSON.parse(rawLogin);
+      loginServiceLearningStreak = parsedLogin.learningStreak || 0;
+      loginServiceBestStreak = parsedLogin.highestLearningStreak || 0;
+      loginServiceLastDone = parsedLogin.lastLearningDoneDate || "";
+      loginServiceTotalDays = Object.keys(parsedLogin.learningActivityDates || {}).length;
+    }
+  } catch (e) {}
+
   const defaultStreak: StudentStreakData = {
     uid,
-    currentStreak: 12, // Starting demo streak for AI Pioneers
-    longestStreak: 15,
-    totalCompletedDays: 24,
-    lastCompletedDate: getYesterdayDateStr(),
+    currentStreak: loginServiceLearningStreak,
+    longestStreak: Math.max(loginServiceBestStreak, loginServiceLearningStreak),
+    totalCompletedDays: loginServiceTotalDays,
+    lastCompletedDate: loginServiceLastDone,
     streakStartDate: getTodayDateStr(),
     lastUpdated: new Date().toISOString(),
   };
@@ -124,7 +141,6 @@ export function getStoredStreakData(uid: string): StudentStreakData {
     const raw = localStorage.getItem(`scholar_streak_data_${uid}`);
     if (raw) {
       const parsed: StudentStreakData = JSON.parse(raw);
-      // Validate day rollover: if missed yesterday & today, reset or mark missed
       const yesterday = getYesterdayDateStr();
       const today = getTodayDateStr();
       if (
@@ -132,9 +148,12 @@ export function getStoredStreakData(uid: string): StudentStreakData {
         parsed.lastCompletedDate !== today &&
         parsed.lastCompletedDate !== yesterday
       ) {
-        // Streak broken if gap is > 1 day
-        parsed.currentStreak = 0;
+        parsed.currentStreak = loginServiceLearningStreak;
+      } else {
+        parsed.currentStreak = Math.max(parsed.currentStreak || 0, loginServiceLearningStreak);
       }
+      parsed.longestStreak = Math.max(parsed.longestStreak || 0, parsed.currentStreak, loginServiceBestStreak);
+      parsed.totalCompletedDays = Math.max(parsed.totalCompletedDays || 0, loginServiceTotalDays);
       return parsed;
     }
   } catch (e) {}
@@ -171,7 +190,7 @@ export async function processStreakCompletionIfEligible(): Promise<{
   xpEarned: number;
   isFirstTimeToday: boolean;
 }> {
-  const uid = auth.currentUser?.uid || "guest_user";
+  const uid = resolveActiveUid();
   const dateStr = getTodayDateStr();
 
   const evalResult = await evaluateDailyStreakStatus();
@@ -210,6 +229,12 @@ export async function processStreakCompletionIfEligible(): Promise<{
   };
 
   saveStoredStreakData(uid, updatedStreakData);
+  syncExternalStreakToLoginService(uid, newCurrentStreak, dateStr);
+
+  // Notify listeners so Profile and Streaks modal stay continuously synced
+  try {
+    window.dispatchEvent(new Event("aifluence-streak-updated"));
+  } catch (e) {}
 
   // Save to history subcollection
   const historyEntry: StreakHistoryEntry = {
@@ -242,7 +267,7 @@ export async function processStreakCompletionIfEligible(): Promise<{
 }
 
 export function getStreakMilestones(): { milestone: number; reached: boolean }[] {
-  const uid = auth.currentUser?.uid || "guest_user";
+  const uid = resolveActiveUid();
   const data = getStoredStreakData(uid);
   return STREAK_MILESTONES.map((m) => ({
     milestone: m,

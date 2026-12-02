@@ -263,13 +263,29 @@ export function useGamification() {
               const fbPlays = typeof data.plays === "number" ? data.plays : 5;
               const fbMaxPlays = typeof data.maxPlays === "number" ? data.maxPlays : 5;
               let fbStreak = typeof data.streak === "number" ? data.streak : 0;
-              const fbLongest = typeof data.longestStreak === "number" ? data.longestStreak : fbStreak;
+              const fbCurrentStreak = typeof data.currentStreak === "number" ? data.currentStreak : 0;
+              const fbLoginStreak = typeof data.dailyLoginStreak === "number" ? data.dailyLoginStreak : 0;
               const lastDate = data.lastActivityDate || "";
+              const lastLoginClaim = data.lastLoginBonusClaimDate || "";
+              const lastStreakDone = data.lastStreakDate || "";
 
-              // Check streak continuity
-              if (lastDate && lastDate !== today && lastDate !== yesterday) {
+              const activeRecent =
+                lastDate === today ||
+                lastDate === yesterday ||
+                lastLoginClaim === today ||
+                lastLoginClaim === yesterday ||
+                lastStreakDone === today ||
+                lastStreakDone === yesterday;
+
+              if (activeRecent) {
+                fbStreak = Math.max(fbStreak, fbCurrentStreak, fbLoginStreak);
+              } else if (lastDate && lastDate !== today && lastDate !== yesterday) {
                 fbStreak = 0;
               }
+              const fbLongest = Math.max(
+                typeof data.longestStreak === "number" ? data.longestStreak : fbStreak,
+                fbStreak
+              );
 
               // Normalizing completedLevels map
               let completedLevelsMap: Record<string, boolean> = {};
@@ -371,6 +387,8 @@ export function useGamification() {
         } else {
           newStreak = 1;
         }
+      } else if (newStreak <= 0) {
+        newStreak = 1;
       }
 
       const newLongestStreak = Math.max(newStreak, prev.longestStreak);
@@ -567,6 +585,8 @@ export function useGamification() {
         } else {
           newStreak = 1;
         }
+      } else if (newStreak <= 0) {
+        newStreak = 1;
       }
       const newLongestStreak = Math.max(newStreak, prev.longestStreak);
 

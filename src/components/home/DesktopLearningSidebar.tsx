@@ -29,10 +29,13 @@ interface DesktopLearningSidebarProps {
   };
   dailyTasksDone?: number;
   dailyTasksTotal?: number;
+  streakShields?: number;
+  hasUnclaimedLoginBonus?: boolean;
   themeColor?: string;
   onOpenQuests: () => void;
   onOpenLeaderboard: () => void;
   onOpenStore: () => void;
+  onOpenStreaks?: () => void;
   onOpenChestReward?: () => void;
   onLaunchDailyPractice?: () => void;
 }
@@ -48,10 +51,13 @@ export const DesktopLearningSidebar: React.FC<DesktopLearningSidebarProps> = ({
   userLivesState,
   dailyTasksDone = 1,
   dailyTasksTotal = 3,
+  streakShields = 0,
+  hasUnclaimedLoginBonus = false,
   themeColor = "purple",
   onOpenQuests,
   onOpenLeaderboard,
   onOpenStore,
+  onOpenStreaks,
   onOpenChestReward,
   onLaunchDailyPractice,
 }) => {
@@ -219,7 +225,7 @@ export const DesktopLearningSidebar: React.FC<DesktopLearningSidebarProps> = ({
 
           <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10px] font-mono font-bold">
             <ShieldCheck className="w-3 h-3" />
-            <span>PROTECTED</span>
+            <span>{streakShields} SHIELD{streakShields === 1 ? "" : "S"}</span>
           </div>
         </div>
 
@@ -251,13 +257,28 @@ export const DesktopLearningSidebar: React.FC<DesktopLearningSidebarProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={onOpenStore}
-          className="w-full py-2.5 px-4 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-purple-100 text-xs font-bold font-sans flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md"
-        >
-          <span>Cosmic Store & Perks</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="space-y-2">
+          {onOpenStreaks && (
+            <button
+              onClick={onOpenStreaks}
+              className={`w-full py-2.5 px-4 rounded-xl border text-xs font-bold font-sans flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md ${
+                hasUnclaimedLoginBonus
+                  ? "bg-sky-500/25 hover:bg-sky-500/35 border-sky-400/60 text-white animate-pulse"
+                  : "bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/35 text-amber-100"
+              }`}
+            >
+              <span>{hasUnclaimedLoginBonus ? "🎁 Claim Daily Login & Spin" : "🔥 Streaks & Spin Wheel"}</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            onClick={onOpenStore}
+            className="w-full py-2.5 px-4 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-purple-100 text-xs font-bold font-sans flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md"
+          >
+            <span>Cosmic Store & Perks</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </aside>
   );

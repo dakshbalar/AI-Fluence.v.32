@@ -1,12 +1,10 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   ChevronRight,
   X,
   Check,
-  Volume2,
   Bell,
   Shield,
-  Smartphone,
   Sparkles,
   HelpCircle,
   LogOut,
@@ -15,22 +13,31 @@ import {
   BookOpen,
   School,
   Share2,
-  ExternalLink,
   MessageSquare,
-  Lock,
   Flame,
   Zap,
-  Globe,
+  SlidersHorizontal,
+  Crown,
 } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import { useEngagementStore } from "../../utils/engagementStore";
-import { COURSES_CATALOG, getStoredCourseId, persistCourseId, getStoredEnrolledCourseIds } from "../../data/coursesData";
-import { CornerStarsAndSmokeBackground } from "../onboarding-animations/shared/CornerStarsAndSmokeBackground";
-import { getNameChangeStatus, markInitialNameAsSet, consumeNameChangeCard, addNameChangeCard } from "../../utils/nameChangeService";
+import { useAuth } from "../../context/AuthContext";
+import {
+  COURSES_CATALOG,
+  getStoredCourseId,
+  persistCourseId,
+  getStoredEnrolledCourseIds,
+} from "../../data/coursesData";
+import {
+  getNameChangeStatus,
+  markInitialNameAsSet,
+  consumeNameChangeCard,
+} from "../../utils/nameChangeService";
 
 interface MoreSettingsPageProps {
   onResetProgress?: () => void;
   onDone?: () => void;
+  onSelectCourse?: (courseId: string) => void;
   themeColor?: string;
 }
 
@@ -51,12 +58,68 @@ type ActiveModal =
   | "privacy_policy"
   | "acknowledgements";
 
+interface ToggleRowProps {
+  title: string;
+  description: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  id?: string;
+}
+
+const SettingsToggleRow: React.FC<ToggleRowProps> = ({
+  title,
+  description,
+  checked,
+  onChange,
+  id,
+}) => (
+  <div className="flex items-center justify-between gap-4 px-4 py-3.5 rounded-[22px] bg-[#111418] border-2 border-[rgba(215,226,234,0.16)]">
+    <div className="min-w-0">
+      <span className="text-[14px] font-semibold uppercase tracking-[0.04em] text-[#D7E2EA] block leading-tight">
+        {title}
+      </span>
+      <span className="text-[12px] font-light text-[#D7E2EA]/65 block mt-0.5 leading-snug">
+        {description}
+      </span>
+    </div>
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className="w-[52px] h-[30px] rounded-full shrink-0 relative cursor-pointer transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4FA3FF]"
+      style={
+        checked
+          ? {
+              background:
+                "linear-gradient(123deg, #010B1F 7%, #0057E7 37%, #1D6BFF 72%, #4FA3FF 100%)",
+              border: "2px solid #4FA3FF",
+              boxShadow: "0 0 14px rgba(29, 107, 255, 0.45)",
+            }
+          : {
+              background: "#0C0C0C",
+              border: "2px solid rgba(215, 226, 234, 0.28)",
+            }
+      }
+    >
+      <span
+        className={`block w-[20px] h-[20px] rounded-full bg-white shadow transition-transform duration-200 absolute top-[3px] left-[3px] ${
+          checked ? "translate-x-[22px]" : "translate-x-0"
+        }`}
+      />
+    </button>
+  </div>
+);
+
 export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
   onResetProgress,
   onDone,
-  themeColor = "purple",
+  onSelectCourse,
 }) => {
+  const shouldReduceMotion = useReducedMotion();
   const { profile, updateProfile } = useEngagementStore();
+  const { user, profile: authProfile } = useAuth();
 
   // Active sub-modal state
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
@@ -65,7 +128,7 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    setTimeout(() => setToastMessage(null), 2800);
   };
 
   // Preference states (persisted in localStorage)
@@ -97,32 +160,75 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
   });
 
   // Privacy states
-  const [publicProfile, setPublicProfile] = useState<boolean>(true);
-  const [searchableByEmail, setSearchableByEmail] = useState<boolean>(true);
-  const [shareMilestones, setShareMilestones] = useState<boolean>(true);
+  const [publicProfile, setPublicProfile] = useState<boolean>(() => {
+    return localStorage.getItem("aifluence_pref_public_profile") !== "false";
+  });
+  const [searchableByEmail, setSearchableByEmail] = useState<boolean>(() => {
+    return localStorage.getItem("aifluence_pref_searchable_email") !== "false";
+  });
+  const [shareMilestones, setShareMilestones] = useState<boolean>(() => {
+    return localStorage.getItem("aifluence_pref_share_milestones") !== "false";
+  });
+
+  // Social link state
+  const [githubLinked, setGithubLinked] = useState<boolean>(() => {
+    return localStorage.getItem("aifluence_social_github") === "true";
+  });
+  const [discordLinked, setDiscordLinked] = useState<boolean>(() => {
+    return localStorage.getItem("aifluence_social_discord") === "true";
+  });
 
   // Profile editing inputs
-  const [displayNameInput, setDisplayNameInput] = useState<string>(profile?.username || "Techno");
+  const [displayNameInput, setDisplayNameInput] = useState<string>(
+    profile?.username || authProfile?.displayName || "Techno"
+  );
   const [bioInput, setBioInput] = useState<string>(
     profile?.threeMonthVision || "Building AI-powered applications & mastering coding."
   );
 
+  // Sync profile inputs whenever the Profile modal opens
+  useEffect(() => {
+    if (activeModal === "profile") {
+      setDisplayNameInput(profile?.username || authProfile?.displayName || "Techno");
+      setBioInput(
+        profile?.threeMonthVision || "Building AI-powered applications & mastering coding."
+      );
+    }
+  }, [activeModal, profile?.username, profile?.threeMonthVision, authProfile?.displayName]);
+
   // School classroom code input
-  const [classroomCode, setClassroomCode] = useState<string>("");
-  const [isClassroomJoined, setIsClassroomJoined] = useState<boolean>(false);
+  const [classroomCode, setClassroomCode] = useState<string>(() => {
+    return localStorage.getItem("aifluence_classroom_code") || "";
+  });
+  const [isClassroomJoined, setIsClassroomJoined] = useState<boolean>(() => {
+    return Boolean(localStorage.getItem("aifluence_classroom_code"));
+  });
 
   // Feedback input
   const [feedbackRating, setFeedbackRating] = useState<number>(5);
   const [feedbackText, setFeedbackText] = useState<string>("");
 
   // Course management
-  const currentCourseId = getStoredCourseId();
+  const [currentCourseId, setCurrentCourseId] = useState<string>(() => getStoredCourseId());
   const enrolledCourseIds = getStoredEnrolledCourseIds();
+
+  useEffect(() => {
+    setCurrentCourseId(getStoredCourseId());
+  }, [activeModal]);
+
+  const activeCourseObj = COURSES_CATALOG.find((c) => c.id === currentCourseId);
+  const displayName = profile?.username || authProfile?.displayName || "Techno";
+  const userHandle = `@${displayName
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 14) || "techno"}`;
+
+  const nameStatus = getNameChangeStatus();
 
   const handleToggleSound = (val: boolean) => {
     setSoundEffects(val);
     localStorage.setItem("aifluence_pref_sound", String(val));
-    showToast(val ? "🔊 Sound effects turned ON" : "🔇 Sound effects turned OFF");
+    showToast(val ? "Sound effects enabled" : "Sound effects muted");
   };
 
   const handleToggleSpeaking = (val: boolean) => {
@@ -147,379 +253,427 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
 
   const handleSaveProfile = () => {
     const newName = displayNameInput.trim();
-    if (newName) {
-      if (newName !== profile.username) {
-        const nameStatus = getNameChangeStatus();
-        if (nameStatus.canChangeFree) {
-          markInitialNameAsSet();
-          updateProfile({
-            username: newName,
-            threeMonthVision: bioInput.trim(),
-          });
-          showToast("✅ Profile name set successfully (Initial free change)!");
-          setActiveModal(null);
-        } else if (nameStatus.cardsOwned > 0) {
-          consumeNameChangeCard();
-          updateProfile({
-            username: newName,
-            threeMonthVision: bioInput.trim(),
-          });
-          showToast("📜 Username updated using 1 Name Change Card!");
-          setActiveModal(null);
-        } else {
-          showToast("🔒 Name change locked! Buy a Name Change Card for 50 💎 in the Store.");
-          return;
-        }
-      } else {
+    if (!newName) {
+      showToast("Enter a valid display name");
+      return;
+    }
+
+    if (newName !== profile.username) {
+      const currentStatus = getNameChangeStatus();
+      if (currentStatus.canChangeFree) {
+        markInitialNameAsSet();
         updateProfile({
+          username: newName,
           threeMonthVision: bioInput.trim(),
         });
-        showToast("✅ Profile updated successfully");
+        showToast("Profile name updated");
         setActiveModal(null);
+      } else if (currentStatus.cardsOwned > 0) {
+        consumeNameChangeCard();
+        updateProfile({
+          username: newName,
+          threeMonthVision: bioInput.trim(),
+        });
+        showToast("Username updated using 1 ID Card");
+        setActiveModal(null);
+      } else {
+        showToast("Buy a Scholar ID Card in Store to rename");
+        return;
       }
+    } else {
+      updateProfile({
+        threeMonthVision: bioInput.trim(),
+      });
+      showToast("Profile updated");
+      setActiveModal(null);
     }
   };
 
   const handleJoinClassroom = () => {
-    if (classroomCode.trim().length >= 4) {
+    const cleaned = classroomCode.trim().toUpperCase();
+    if (cleaned.length >= 4) {
+      localStorage.setItem("aifluence_classroom_code", cleaned);
+      setClassroomCode(cleaned);
       setIsClassroomJoined(true);
-      showToast(`🎉 Joined classroom ${classroomCode.toUpperCase()}!`);
+      showToast(`Joined classroom ${cleaned}`);
       setActiveModal(null);
     } else {
-      showToast("⚠️ Please enter a valid classroom code");
+      showToast("Enter a valid classroom code");
     }
   };
 
   const handleSubmitFeedback = () => {
     if (feedbackText.trim()) {
-      showToast("🙌 Thank you for your feedback!");
+      showToast("Feedback submitted. Thank you!");
       setFeedbackText("");
       setActiveModal(null);
     } else {
-      showToast("⚠️ Please enter a brief message");
+      showToast("Please enter a brief message");
     }
   };
 
   const handleSignOutConfirm = () => {
     setActiveModal(null);
-    showToast("👋 Signed out successfully");
+    showToast("Signed out");
     if (onResetProgress) {
-      setTimeout(() => onResetProgress(), 600);
+      setTimeout(() => onResetProgress(), 450);
     }
   };
 
-  return (
-    <div className="w-full flex flex-col bg-black min-h-screen pb-28 select-none text-left relative overflow-hidden">
-      {/* Corner stars and ambient smoke background matching theme */}
-      <CornerStarsAndSmokeBackground theme={themeColor} bottomStarsClassName="bottom-24" />
+  const accountRows: {
+    id: string;
+    modal: ActiveModal;
+    title: string;
+    subtitle: string;
+    value?: string;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: "settings-item-preferences",
+      modal: "preferences",
+      title: "Preferences",
+      subtitle: "Audio chimes, haptics & motion effects",
+      value: soundEffects ? "Sound On" : "Muted",
+      icon: <SlidersHorizontal className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: "settings-item-profile",
+      modal: "profile",
+      title: "Profile",
+      subtitle: "Display name, handle & learning vision",
+      value: userHandle,
+      icon: <User className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: "settings-item-notifications",
+      modal: "notifications",
+      title: "Notifications",
+      subtitle: "Daily streak reminder & shield alerts",
+      value: dailyReminders ? reminderTime : "Off",
+      icon: <Bell className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: "settings-item-courses",
+      modal: "courses",
+      title: "Courses",
+      subtitle: "Switch active learning track",
+      value: activeCourseObj?.shortName || activeCourseObj?.code?.toUpperCase() || "DSA",
+      icon: <BookOpen className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: "settings-item-schools",
+      modal: "schools",
+      title: "AIfluence for Schools",
+      subtitle: "Classroom code & teacher sync",
+      value: isClassroomJoined && classroomCode ? classroomCode : "Connect",
+      icon: <School className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: "settings-item-social",
+      modal: "social",
+      title: "Social Accounts",
+      subtitle: "Google, GitHub & Discord connections",
+      value: user?.email ? "Google Linked" : "Local",
+      icon: <Share2 className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: "settings-item-privacy",
+      modal: "privacy",
+      title: "Privacy Settings",
+      subtitle: "Visibility & milestone sharing controls",
+      value: publicProfile ? "Public" : "Private",
+      icon: <Shield className="w-[18px] h-[18px]" />,
+    },
+  ];
 
-      {/* Toast message */}
+  const supportRows: {
+    id: string;
+    modal: ActiveModal;
+    title: string;
+    subtitle: string;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: "settings-item-help",
+      modal: "help",
+      title: "Help Center",
+      subtitle: "Streaks, robot studio & gems FAQ",
+      icon: <HelpCircle className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: "settings-item-feedback",
+      modal: "feedback",
+      title: "Feedback",
+      subtitle: "Rate your experience & suggest features",
+      icon: <MessageSquare className="w-[18px] h-[18px]" />,
+    },
+  ];
+
+  return (
+    <main className="prof-main select-none text-left relative">
+      {/* Match app-wide toast pill */}
       <AnimatePresence>
         {toastMessage && (
           <motion.div
-            initial={{ opacity: 0, y: -20, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-[#141414]/95 border border-cyan-500/40 text-cyan-400 text-xs font-bold shadow-[0_8px_30px_rgba(6,182,212,0.25)] flex items-center gap-2"
+            initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            className="toast on"
           >
-            <Sparkles className="w-4 h-4 text-cyan-400" />
-            <span>{toastMessage}</span>
+            {toastMessage}
           </motion.div>
         )}
       </AnimatePresence>
 
       {/* =========================================================================
-          1. TOP BAR (Clean cosmic header, energetic green DONE)
+          1. HERO HEADER (Matches Profile, Store & Leaderboard exact typography)
           ========================================================================= */}
-      <div className="w-full bg-black/95 backdrop-blur-md border-b-2 border-white/10 px-4 py-3.5 sticky top-0 z-30 flex items-center justify-between">
-        <div className="w-14" /> {/* Spacer to balance the centered title */}
-        <h1 className="text-base font-bold text-white tracking-wide">Settings</h1>
+      <div className="prof-top">
+        <div className="min-w-0 flex-1">
+          <h1 className="hh !text-[clamp(1.85rem,6vw,2.65rem)]">Settings</h1>
+          <p className="sub mt-1 truncate">
+            {userHandle} · Preferences &amp; Account
+          </p>
+        </div>
+
+        <div className="prof-top-actions">
+          <button
+            id="btn-settings-done"
+            type="button"
+            onClick={onDone}
+            className="prof-ghost !py-2.5 !px-5 !text-[0.8rem]"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+
+      {/* =========================================================================
+          2. ACCOUNT SETTINGS CARD
+          ========================================================================= */}
+      <h2 className="prof-h3">
+        <span>Account</span>
+      </h2>
+      <div className="rounded-[32px] border-2 border-[rgba(215,226,234,0.45)] bg-[#0f1216] overflow-hidden divide-y divide-[rgba(215,226,234,0.12)]">
+        {accountRows.map((row) => (
+          <button
+            key={row.id}
+            id={row.id}
+            type="button"
+            onClick={() => setActiveModal(row.modal)}
+            className="w-full px-4 sm:px-5 py-4 flex items-center gap-3.5 text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
+          >
+            <span className="w-10 h-10 rounded-[14px] border-2 border-[#0057E7]/80 bg-[#06142e] text-[#4FA3FF] grid place-items-center shrink-0 transition-transform duration-150 group-hover:scale-105">
+              {row.icon}
+            </span>
+
+            <div className="min-w-0 flex-1">
+              <span className="block text-[0.98rem] font-bold uppercase tracking-[0.04em] text-[#D7E2EA] leading-tight">
+                {row.title}
+              </span>
+              <span className="block text-[0.78rem] font-light text-[#D7E2EA]/65 mt-0.5 truncate">
+                {row.subtitle}
+              </span>
+            </div>
+
+            {row.value && (
+              <span className="hidden sm:inline-block text-[0.72rem] font-semibold uppercase tracking-[0.08em] text-[#4FA3FF] bg-[#06142e] border border-[#0057E7]/60 rounded-full px-3 py-1 shrink-0">
+                {row.value}
+              </span>
+            )}
+
+            <ChevronRight className="w-5 h-5 text-[#D7E2EA]/45 group-hover:text-[#4FA3FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+          </button>
+        ))}
+      </div>
+
+      {/* =========================================================================
+          3. SUBSCRIPTION FEATURED CARD (Matches Store .feat spotlight card)
+          ========================================================================= */}
+      <h2 className="prof-h3">
+        <span>Subscription</span>
+      </h2>
+      <button
+        id="settings-item-subscription"
+        type="button"
+        onClick={() => setActiveModal("subscription")}
+        className="w-full text-left border-2 border-[#4FA3FF] rounded-[32px] p-5 bg-[radial-gradient(circle_at_18%_25%,#0a2a66,#06090f)] shadow-[0_0_32px_rgba(29,107,255,0.22)] hover:shadow-[0_0_40px_rgba(29,107,255,0.34)] transition-all cursor-pointer flex items-center gap-4 group"
+      >
+        <div className="w-13 h-13 rounded-[18px] bg-[#06142e] border-2 border-[#4FA3FF] grid place-items-center text-[#FFE27A] shrink-0 shadow-[0_0_18px_rgba(79,163,255,0.35)]">
+          <Crown className="w-6 h-6" />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <small className="block text-[0.7rem] font-semibold uppercase tracking-[0.2em] text-[#4FA3FF]">
+            Super AIfluence
+          </small>
+          <span className="block text-[1.15rem] font-extrabold uppercase tracking-[0.02em] text-white leading-tight mt-0.5">
+            Choose a Plan
+          </span>
+          <span className="block text-[0.78rem] font-light text-[#D7E2EA]/75 mt-0.5">
+            Unlimited energy, AI tutor &amp; monthly streak repair
+          </span>
+        </div>
+
+        <span className="price !w-auto !px-4 !py-2 !text-[0.76rem] uppercase tracking-[0.08em] shrink-0 group-hover:brightness-110 transition-all">
+          Explore
+        </span>
+      </button>
+
+      {/* =========================================================================
+          4. SUPPORT CARD
+          ========================================================================= */}
+      <h2 className="prof-h3">
+        <span>Support</span>
+      </h2>
+      <div className="rounded-[32px] border-2 border-[rgba(215,226,234,0.45)] bg-[#0f1216] overflow-hidden divide-y divide-[rgba(215,226,234,0.12)]">
+        {supportRows.map((row) => (
+          <button
+            key={row.id}
+            id={row.id}
+            type="button"
+            onClick={() => setActiveModal(row.modal)}
+            className="w-full px-4 sm:px-5 py-4 flex items-center gap-3.5 text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
+          >
+            <span className="w-10 h-10 rounded-[14px] border-2 border-[#0057E7]/80 bg-[#06142e] text-[#4FA3FF] grid place-items-center shrink-0 transition-transform duration-150 group-hover:scale-105">
+              {row.icon}
+            </span>
+
+            <div className="min-w-0 flex-1">
+              <span className="block text-[0.98rem] font-bold uppercase tracking-[0.04em] text-[#D7E2EA] leading-tight">
+                {row.title}
+              </span>
+              <span className="block text-[0.78rem] font-light text-[#D7E2EA]/65 mt-0.5 truncate">
+                {row.subtitle}
+              </span>
+            </div>
+
+            <ChevronRight className="w-5 h-5 text-[#D7E2EA]/45 group-hover:text-[#4FA3FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+          </button>
+        ))}
+      </div>
+
+      {/* =========================================================================
+          5. SIGN OUT & LEGAL FOOTER
+          ========================================================================= */}
+      <div className="mt-7 space-y-5">
         <button
-          id="btn-settings-done"
-          onClick={onDone}
-          className="text-sm font-black text-cyan-400 hover:text-cyan-300 active:scale-95 transition-all uppercase tracking-wider cursor-pointer px-2 py-1"
+          id="btn-sign-out"
+          type="button"
+          onClick={() => setActiveModal("signout")}
+          className="w-full py-3.5 px-6 rounded-full border-2 border-[#FF5C70]/60 bg-[#1a080d] hover:bg-[#2b0c14] hover:border-[#FF7A88] active:scale-[0.98] text-[#FF8A96] font-bold text-[0.88rem] uppercase tracking-[0.12em] flex items-center justify-center gap-2.5 transition-all cursor-pointer"
         >
-          DONE
+          <LogOut className="w-4 h-4" />
+          <span>Sign Out</span>
         </button>
-      </div>
 
-      {/* =========================================================================
-          2. MAIN CONTENT SECTIONS (Deep obsidian grouped inset lists)
-          ========================================================================= */}
-      <div className="relative z-10 w-full max-w-md mx-auto px-4 pt-4 space-y-6">
-        {/* --- SECTION 1: ACCOUNT --- */}
-        <div>
-          <h2 className="text-base sm:text-lg font-black text-white mb-2.5 px-1 tracking-tight">Account</h2>
-          <div className="rounded-2xl bg-[#141414] border-2 border-[#262626] overflow-hidden divide-y divide-[#262626] shadow-md">
-            <button
-              id="settings-item-preferences"
-              onClick={() => setActiveModal("preferences")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">Preferences</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-
-            <button
-              id="settings-item-profile"
-              onClick={() => setActiveModal("profile")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">Profile</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-
-            <button
-              id="settings-item-notifications"
-              onClick={() => setActiveModal("notifications")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">Notifications</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-
-            <button
-              id="settings-item-courses"
-              onClick={() => setActiveModal("courses")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">Courses</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-
-            <button
-              id="settings-item-schools"
-              onClick={() => setActiveModal("schools")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">AIfluence for Schools</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-
-            <button
-              id="settings-item-social"
-              onClick={() => setActiveModal("social")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">Social Accounts</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-
-            <button
-              id="settings-item-privacy"
-              onClick={() => setActiveModal("privacy")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">Privacy Settings</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-          </div>
-        </div>
-
-        {/* --- SECTION 2: SUBSCRIPTION --- */}
-        <div>
-          <h2 className="text-base sm:text-lg font-black text-white mb-2.5 px-1 tracking-tight">Subscription</h2>
-          <div className="rounded-2xl bg-[#141414] border-2 border-[#262626] overflow-hidden shadow-md">
-            <button
-              id="settings-item-subscription"
-              onClick={() => setActiveModal("subscription")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">Choose a plan</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-          </div>
-        </div>
-
-        {/* --- SECTION 3: SUPPORT --- */}
-        <div>
-          <h2 className="text-base sm:text-lg font-black text-white mb-2.5 px-1 tracking-tight">Support</h2>
-          <div className="rounded-2xl bg-[#141414] border-2 border-[#262626] overflow-hidden divide-y divide-[#262626] shadow-md">
-            <button
-              id="settings-item-help"
-              onClick={() => setActiveModal("help")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">Help Center</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-
-            <button
-              id="settings-item-feedback"
-              onClick={() => setActiveModal("feedback")}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.04] active:bg-white/[0.08] transition-colors cursor-pointer group"
-            >
-              <span className="text-[16px] font-bold text-white tracking-tight">Feedback</span>
-              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-200 transition-colors stroke-[2.5]" />
-            </button>
-          </div>
-        </div>
-
-        {/* --- SIGN OUT BUTTON --- */}
-        <div className="pt-2">
+        <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pb-6 px-2">
           <button
-            id="btn-sign-out"
-            onClick={() => setActiveModal("signout")}
-            className="w-full py-3.5 rounded-2xl border-2 border-red-500/30 hover:border-red-500/60 bg-[#141414] hover:bg-red-500/10 active:scale-[0.98] text-red-400 hover:text-red-300 font-black text-[15px] tracking-wider uppercase flex items-center justify-center transition-all cursor-pointer shadow-sm border-b-4 border-b-red-600/40 active:border-b-2"
-          >
-            SIGN OUT
-          </button>
-        </div>
-
-        {/* --- FOOTER LEGAL LINKS --- */}
-        <div className="pt-2 pb-12 flex flex-col items-start gap-3.5 px-1">
-          <button
+            type="button"
             onClick={() => setActiveModal("terms")}
-            className="text-[13px] font-black text-slate-400 hover:text-white tracking-wider uppercase transition-colors cursor-pointer"
+            className="text-[0.72rem] font-semibold uppercase tracking-[0.14em] text-[#D7E2EA]/55 hover:text-[#4FA3FF] transition-colors cursor-pointer py-1.5"
           >
-            TERMS
+            Terms
           </button>
+          <span className="text-[#D7E2EA]/25 text-xs" aria-hidden="true">
+            •
+          </span>
           <button
+            type="button"
             onClick={() => setActiveModal("privacy_policy")}
-            className="text-[13px] font-black text-slate-400 hover:text-white tracking-wider uppercase transition-colors cursor-pointer"
+            className="text-[0.72rem] font-semibold uppercase tracking-[0.14em] text-[#D7E2EA]/55 hover:text-[#4FA3FF] transition-colors cursor-pointer py-1.5"
           >
-            PRIVACY POLICY
+            Privacy Policy
           </button>
+          <span className="text-[#D7E2EA]/25 text-xs" aria-hidden="true">
+            •
+          </span>
           <button
+            type="button"
             onClick={() => setActiveModal("acknowledgements")}
-            className="text-[13px] font-black text-slate-400 hover:text-white tracking-wider uppercase transition-colors cursor-pointer"
+            className="text-[0.72rem] font-semibold uppercase tracking-[0.14em] text-[#D7E2EA]/55 hover:text-[#4FA3FF] transition-colors cursor-pointer py-1.5"
           >
-            ACKNOWLEDGEMENTS
+            Acknowledgements
           </button>
         </div>
       </div>
 
       {/* =========================================================================
-          3. INTERACTIVE SUB-MODALS (Preferences, Profile, Plan, Feedback, etc.)
+          6. INTERACTIVE SUB-MODALS (App-matched obsidian cards & electric CTAs)
           ========================================================================= */}
       <AnimatePresence>
         {activeModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setActiveModal(null);
+            }}
+          >
             <motion.div
-              initial={{ scale: 0.95, opacity: 0, y: 10 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 10 }}
-              className="w-full max-w-md rounded-3xl bg-[#141414] border-2 border-[#262626] p-5 shadow-2xl relative text-left max-h-[85vh] overflow-y-auto"
+              initial={shouldReduceMotion ? { opacity: 0 } : { scale: 0.95, opacity: 0, y: 12 }}
+              animate={shouldReduceMotion ? { opacity: 1 } : { scale: 1, opacity: 1, y: 0 }}
+              exit={shouldReduceMotion ? { opacity: 0 } : { scale: 0.95, opacity: 0, y: 12 }}
+              transition={{ duration: shouldReduceMotion ? 0.12 : 0.2 }}
+              className="w-full max-w-[440px] rounded-[34px] bg-[#0f1216] border-2 border-[rgba(215,226,234,0.45)] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] relative text-left max-h-[86vh] overflow-y-auto"
             >
-              {/* Close button */}
+              {/* Circular close button matching app modals */}
               <button
+                type="button"
+                aria-label="Close modal"
                 onClick={() => setActiveModal(null)}
-                className="absolute top-4 right-4 p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="prof-ic !w-10 !h-10 !rounded-full !border-[rgba(215,226,234,0.35)] !bg-[#0C0C0C] hover:!border-[#4FA3FF] hover:text-white absolute top-4 right-4"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
 
               {/* ----------------- PREFERENCES MODAL ----------------- */}
               {activeModal === "preferences" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-4">Preferences</h3>
-                  <div className="space-y-4">
-                    {/* Sound Effects */}
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Sound Effects</span>
-                        <span className="text-xs text-slate-400">Audio chimes for correct & wrong answers</span>
-                      </div>
-                      <button
-                        onClick={() => handleToggleSound(!soundEffects)}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          soundEffects ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            soundEffects ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
+                  <p className="sub mb-1">App Experience</p>
+                  <h3 className="hh text-[1.6rem] mb-4 pr-10">Preferences</h3>
 
-                    {/* Speaking Exercises */}
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Speaking Exercises</span>
-                        <span className="text-xs text-slate-400">Interactive voice pronunciation prompts</span>
-                      </div>
-                      <button
-                        onClick={() => handleToggleSpeaking(!speakingExercises)}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          speakingExercises ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            speakingExercises ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    {/* Listening Exercises */}
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Listening Exercises</span>
-                        <span className="text-xs text-slate-400">Audio playback comprehension questions</span>
-                      </div>
-                      <button
-                        onClick={() => handleToggleListening(!listeningExercises)}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          listeningExercises ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            listeningExercises ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    {/* Haptic Feedback */}
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Haptic Feedback</span>
-                        <span className="text-xs text-slate-400">Vibration response on mobile taps</span>
-                      </div>
-                      <button
-                        onClick={() => handleToggleHaptic(!hapticFeedback)}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          hapticFeedback ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            hapticFeedback ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    {/* Animations */}
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Visual Effects</span>
-                        <span className="text-xs text-slate-400">Cosmic stars, smoke & confetti celebrations</span>
-                      </div>
-                      <button
-                        onClick={() => handleToggleAnimations(!animationsEnabled)}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          animationsEnabled ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            animationsEnabled ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
+                  <div className="space-y-2.5">
+                    <SettingsToggleRow
+                      title="Sound Effects"
+                      description="Audio chimes for answers & rewards"
+                      checked={soundEffects}
+                      onChange={handleToggleSound}
+                    />
+                    <SettingsToggleRow
+                      title="Speaking Exercises"
+                      description="Interactive voice pronunciation prompts"
+                      checked={speakingExercises}
+                      onChange={handleToggleSpeaking}
+                    />
+                    <SettingsToggleRow
+                      title="Listening Exercises"
+                      description="Audio playback comprehension checks"
+                      checked={listeningExercises}
+                      onChange={handleToggleListening}
+                    />
+                    <SettingsToggleRow
+                      title="Haptic Feedback"
+                      description="Tactile vibration response on mobile taps"
+                      checked={hapticFeedback}
+                      onChange={handleToggleHaptic}
+                    />
+                    <SettingsToggleRow
+                      title="Visual Effects"
+                      description="Particle fields, glows & confetti"
+                      checked={animationsEnabled}
+                      onChange={handleToggleAnimations}
+                    />
                   </div>
 
                   <button
-                    onClick={() => setActiveModal(null)}
-                    className="w-full mt-5 py-3.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 border-b-4 border-cyan-800 active:border-b-0 active:translate-y-1 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all cursor-pointer"
+                    type="button"
+                    onClick={() => {
+                      showToast("Preferences saved");
+                      setActiveModal(null);
+                    }}
+                    className="price mt-5 !py-3.5 !text-[0.85rem] uppercase tracking-[0.1em] cursor-pointer"
                   >
-                    SAVE PREFERENCES
+                    Save Preferences
                   </button>
                 </div>
               )}
@@ -527,54 +681,67 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
               {/* ----------------- PROFILE MODAL ----------------- */}
               {activeModal === "profile" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-4">Edit Profile</h3>
+                  <p className="sub mb-1">Scholar Identity</p>
+                  <h3 className="hh text-[1.6rem] mb-4 pr-10">Edit Profile</h3>
+
                   <div className="space-y-4">
                     <div>
-                      <label className="text-xs font-bold text-slate-300 block mb-1 uppercase tracking-wider">
+                      <label className="text-[0.72rem] font-semibold text-[#D7E2EA]/75 block mb-1.5 uppercase tracking-[0.12em]">
                         Display Name
                       </label>
                       <input
                         type="text"
                         value={displayNameInput}
                         onChange={(e) => setDisplayNameInput(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.06] border border-white/15 text-white font-bold text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400"
+                        className="w-full px-4 py-3 rounded-full bg-[#0C0C0C] border-2 border-[rgba(215,226,234,0.38)] text-white font-semibold text-sm focus:outline-none focus:border-[#4FA3FF]"
                         placeholder="Enter your name"
                       />
+                      <span className="block text-[0.72rem] text-[#4FA3FF] font-medium mt-1.5 px-1">
+                        {nameStatus.canChangeFree
+                          ? "First display name change is free"
+                          : nameStatus.cardsOwned > 0
+                          ? `${nameStatus.cardsOwned} Scholar ID Card(s) available`
+                          : "Renaming requires a Scholar ID Card from Store"}
+                      </span>
                     </div>
 
                     <div>
-                      <label className="text-xs font-bold text-slate-300 block mb-1 uppercase tracking-wider">
-                        Username
+                      <label className="text-[0.72rem] font-semibold text-[#D7E2EA]/75 block mb-1.5 uppercase tracking-[0.12em]">
+                        Handle Preview
                       </label>
-                      <div className="px-3.5 py-2.5 rounded-xl bg-white/[0.03] border border-white/10 text-slate-400 font-mono text-sm">
-                        @{displayNameInput.toLowerCase().replace(/\s+/g, "_") || "learner"}
+                      <div className="px-4 py-2.5 rounded-full bg-[#111418] border border-[rgba(215,226,234,0.16)] text-[#D7E2EA]/75 font-mono text-sm">
+                        @{displayNameInput
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]/g, "")
+                          .slice(0, 14) || "learner"}
                       </div>
                     </div>
 
                     <div>
-                      <label className="text-xs font-bold text-slate-300 block mb-1 uppercase tracking-wider">
-                        Bio & Learning Goal
+                      <label className="text-[0.72rem] font-semibold text-[#D7E2EA]/75 block mb-1.5 uppercase tracking-[0.12em]">
+                        Learning Vision
                       </label>
                       <textarea
                         rows={3}
                         value={bioInput}
                         onChange={(e) => setBioInput(e.target.value)}
-                        className="w-full px-3.5 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-white text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 resize-none"
+                        className="w-full px-4 py-3 rounded-[22px] bg-[#0C0C0C] border-2 border-[rgba(215,226,234,0.32)] text-white text-sm focus:outline-none focus:border-[#4FA3FF] resize-none"
                         placeholder="What are your AI learning goals?"
                       />
                     </div>
 
-                    <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between text-xs text-slate-400">
-                      <span>Joined</span>
-                      <span className="font-bold text-slate-200">September 2026</span>
+                    <div className="px-4 py-3 rounded-[20px] bg-[#111418] border border-[rgba(215,226,234,0.16)] flex items-center justify-between text-xs uppercase tracking-[0.1em]">
+                      <span className="text-[#D7E2EA]/65">Joined</span>
+                      <span className="font-bold text-[#D7E2EA]">2026</span>
                     </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={handleSaveProfile}
-                    className="w-full mt-5 py-3.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 border-b-4 border-cyan-800 active:border-b-0 active:translate-y-1 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all cursor-pointer"
+                    className="price mt-5 !py-3.5 !text-[0.85rem] uppercase tracking-[0.1em] cursor-pointer"
                   >
-                    SAVE PROFILE
+                    Save Profile
                   </button>
                 </div>
               )}
@@ -582,56 +749,39 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
               {/* ----------------- NOTIFICATIONS MODAL ----------------- */}
               {activeModal === "notifications" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-4">Notifications</h3>
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Daily Streak Reminder</span>
-                        <span className="text-xs text-slate-400">Alerts to maintain streak before midnight</span>
-                      </div>
-                      <button
-                        onClick={() => {
-                          const n = !dailyReminders;
-                          setDailyReminders(n);
-                          localStorage.setItem("aifluence_pref_daily_reminder", String(n));
-                        }}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          dailyReminders ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            dailyReminders ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
+                  <p className="sub mb-1">Alerts &amp; Schedule</p>
+                  <h3 className="hh text-[1.6rem] mb-4 pr-10">Notifications</h3>
 
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Streak Freeze Protection</span>
-                        <span className="text-xs text-slate-400">Alerts if streak freeze is consumed</span>
-                      </div>
-                      <button
-                        onClick={() => {
-                          const n = !streakFreezeReminder;
-                          setStreakFreezeReminder(n);
-                          localStorage.setItem("aifluence_pref_freeze_reminder", String(n));
-                        }}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          streakFreezeReminder ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            streakFreezeReminder ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
+                  <div className="space-y-3">
+                    <SettingsToggleRow
+                      title="Daily Streak Reminder"
+                      description="Alerts to maintain your streak before midnight"
+                      checked={dailyReminders}
+                      onChange={(n) => {
+                        setDailyReminders(n);
+                        localStorage.setItem("aifluence_pref_daily_reminder", String(n));
+                      }}
+                    />
 
-                    <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-between">
-                      <span className="text-sm font-bold text-white">Reminder Time</span>
+                    <SettingsToggleRow
+                      title="Streak Shield Alerts"
+                      description="Notify when a Streak Shield protects your run"
+                      checked={streakFreezeReminder}
+                      onChange={(n) => {
+                        setStreakFreezeReminder(n);
+                        localStorage.setItem("aifluence_pref_freeze_reminder", String(n));
+                      }}
+                    />
+
+                    <div className="px-4 py-3.5 rounded-[22px] bg-[#111418] border-2 border-[rgba(215,226,234,0.16)] flex items-center justify-between gap-3">
+                      <div>
+                        <span className="text-[14px] font-semibold uppercase tracking-[0.04em] text-[#D7E2EA] block">
+                          Reminder Time
+                        </span>
+                        <span className="text-[12px] font-light text-[#D7E2EA]/65 block">
+                          Preferred daily practice ping
+                        </span>
+                      </div>
                       <input
                         type="time"
                         value={reminderTime}
@@ -639,19 +789,20 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
                           setReminderTime(e.target.value);
                           localStorage.setItem("aifluence_pref_reminder_time", e.target.value);
                         }}
-                        className="px-2.5 py-1.5 rounded-lg bg-white/10 text-white font-mono text-sm border border-white/20 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400"
+                        className="px-3 py-1.5 rounded-full bg-[#0C0C0C] text-[#4FA3FF] font-mono font-bold text-sm border-2 border-[#0057E7]/70 focus:outline-none focus:border-[#4FA3FF]"
                       />
                     </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => {
-                      showToast("✅ Notification preferences updated");
+                      showToast("Notification settings saved");
                       setActiveModal(null);
                     }}
-                    className="w-full mt-5 py-3.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 border-b-4 border-cyan-800 active:border-b-0 active:translate-y-1 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all cursor-pointer"
+                    className="price mt-5 !py-3.5 !text-[0.85rem] uppercase tracking-[0.1em] cursor-pointer"
                   >
-                    DONE
+                    Done
                   </button>
                 </div>
               )}
@@ -659,43 +810,54 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
               {/* ----------------- COURSES MODAL ----------------- */}
               {activeModal === "courses" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-4">Your Courses</h3>
-                  <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                  <p className="sub mb-1">Active Curriculum</p>
+                  <h3 className="hh text-[1.6rem] mb-4 pr-10">Your Courses</h3>
+
+                  <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                     {COURSES_CATALOG.map((course) => {
                       const isEnrolled = enrolledCourseIds.includes(course.id);
                       const isCurrent = currentCourseId === course.id;
+                      const lessonsCount =
+                        course.sections?.reduce((acc, s) => acc + (s.levels?.length || 0), 0) ||
+                        5;
 
                       return (
                         <div
                           key={course.id}
-                          className={`p-3 rounded-2xl border flex items-center justify-between ${
+                          className={`p-3.5 rounded-[22px] border-2 flex items-center justify-between gap-3 transition-colors ${
                             isCurrent
-                              ? "bg-cyan-600/15 border-cyan-500/50"
-                              : "bg-white/[0.03] border-white/10"
+                              ? "bg-[#06142e] border-[#4FA3FF] shadow-[0_0_20px_rgba(29,107,255,0.2)]"
+                              : "bg-[#111418] border-[rgba(215,226,234,0.16)]"
                           }`}
                         >
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-bold text-white">{course.name}</span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[0.92rem] font-bold uppercase tracking-[0.03em] text-white">
+                                {course.name}
+                              </span>
                               {isCurrent && (
-                                <span className="px-2 py-0.5 rounded-md bg-cyan-600 text-black text-[10px] font-black uppercase">
+                                <span className="px-2.5 py-0.5 rounded-full bg-[#1D6BFF] text-white text-[10px] font-bold uppercase tracking-wider">
                                   Active
                                 </span>
                               )}
                             </div>
-                            <span className="text-xs text-slate-400">
-                              {course.category} • {course.sections?.reduce((acc, s) => acc + (s.levels?.length || 0), 0) || 5} lessons
+                            <span className="text-[12px] font-light text-[#D7E2EA]/65 block mt-0.5">
+                              {course.category} • {lessonsCount} levels
+                              {isEnrolled && !isCurrent ? " • Enrolled" : ""}
                             </span>
                           </div>
 
                           {!isCurrent && (
                             <button
+                              type="button"
                               onClick={() => {
                                 persistCourseId(course.id);
+                                setCurrentCourseId(course.id);
+                                onSelectCourse?.(course.id);
                                 showToast(`Switched to ${course.name}`);
                                 setActiveModal(null);
                               }}
-                              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors cursor-pointer"
+                              className="prof-code shrink-0 text-[0.72rem] uppercase tracking-[0.08em]"
                             >
                               Switch
                             </button>
@@ -706,10 +868,11 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => setActiveModal(null)}
-                    className="w-full mt-5 py-3.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 border-b-4 border-cyan-800 active:border-b-0 active:translate-y-1 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all cursor-pointer"
+                    className="price mt-5 !py-3.5 !text-[0.85rem] uppercase tracking-[0.1em] cursor-pointer"
                   >
-                    DONE
+                    Done
                   </button>
                 </div>
               )}
@@ -717,15 +880,17 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
               {/* ----------------- SCHOOLS MODAL ----------------- */}
               {activeModal === "schools" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-2">AIfluence for Schools</h3>
-                  <p className="text-xs text-slate-300 mb-4">
-                     Connect your account to your classroom to sync assignments, homework leaderboards, and teacher feedback.
+                  <p className="sub mb-1">Classroom Sync</p>
+                  <h3 className="hh text-[1.5rem] mb-2 pr-10">AIfluence for Schools</h3>
+                  <p className="text-[13px] font-light text-[#D7E2EA]/75 mb-4 leading-relaxed">
+                    Connect your account to a classroom to sync assignments, homework
+                    leaderboards, and teacher feedback.
                   </p>
 
-                  <div className="space-y-4">
+                  <div className="space-y-3.5">
                     <div>
-                      <label className="text-xs font-bold text-slate-300 block mb-1 uppercase tracking-wider">
-                        Enter 6-Character Classroom Code
+                      <label className="text-[0.72rem] font-semibold text-[#D7E2EA]/75 block mb-1.5 uppercase tracking-[0.12em]">
+                        6-Character Classroom Code
                       </label>
                       <input
                         type="text"
@@ -733,23 +898,38 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
                         value={classroomCode}
                         onChange={(e) => setClassroomCode(e.target.value.toUpperCase())}
                         placeholder="e.g. AI7X99"
-                        className="w-full px-3.5 py-3 rounded-xl bg-white/[0.06] border border-white/15 text-white font-mono text-center font-bold text-lg tracking-widest focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400"
+                        className="w-full px-4 py-3 rounded-full bg-[#0C0C0C] border-2 border-[rgba(215,226,234,0.38)] text-white font-mono text-center font-bold text-lg tracking-[0.22em] focus:outline-none focus:border-[#4FA3FF]"
                       />
                     </div>
 
                     {isClassroomJoined && (
-                      <div className="p-3 rounded-xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-xs font-bold flex items-center gap-2">
-                        <Check className="w-4 h-4" />
-                        <span>Connected to AI Studio High School (Section A)</span>
+                      <div className="px-4 py-3 rounded-[20px] bg-[#06142e] border-2 border-[#0057E7] text-[#4FA3FF] text-xs font-semibold flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2">
+                          <Check className="w-4 h-4 shrink-0" />
+                          <span>Classroom {classroomCode} connected</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            localStorage.removeItem("aifluence_classroom_code");
+                            setClassroomCode("");
+                            setIsClassroomJoined(false);
+                            showToast("Left classroom");
+                          }}
+                          className="text-[#D7E2EA]/75 hover:text-white underline cursor-pointer"
+                        >
+                          Leave
+                        </button>
                       </div>
                     )}
                   </div>
 
                   <button
+                    type="button"
                     onClick={handleJoinClassroom}
-                    className="w-full mt-5 py-3.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 border-b-4 border-cyan-800 active:border-b-0 active:translate-y-1 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all cursor-pointer"
+                    className="price mt-5 !py-3.5 !text-[0.85rem] uppercase tracking-[0.1em] cursor-pointer"
                   >
-                    JOIN CLASSROOM
+                    Join Classroom
                   </button>
                 </div>
               )}
@@ -757,50 +937,77 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
               {/* ----------------- SOCIAL ACCOUNTS MODAL ----------------- */}
               {activeModal === "social" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-4">Social Accounts</h3>
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Google</span>
-                        <span className="text-xs text-slate-400">Connected</span>
+                  <p className="sub mb-1">Connected Profiles</p>
+                  <h3 className="hh text-[1.5rem] mb-4 pr-10">Social Accounts</h3>
+
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between px-4 py-3.5 rounded-[22px] bg-[#111418] border-2 border-[rgba(215,226,234,0.16)] gap-3">
+                      <div className="min-w-0">
+                        <span className="text-[14px] font-semibold uppercase tracking-[0.04em] text-[#D7E2EA] block">
+                          Google
+                        </span>
+                        <span className="text-[12px] font-light text-[#D7E2EA]/65 block truncate">
+                          {user?.email || "Active device account"}
+                        </span>
                       </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-400 text-xs font-bold">
-                        Linked
+                      <span className="px-3 py-1 rounded-full bg-[#06142e] border border-[#0057E7] text-[#4FA3FF] text-[11px] font-bold uppercase tracking-wider shrink-0">
+                        {user?.email ? "Linked" : "Device"}
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">GitHub</span>
-                        <span className="text-xs text-slate-400">Sync repositories & code exercises</span>
+                    <div className="flex items-center justify-between px-4 py-3.5 rounded-[22px] bg-[#111418] border-2 border-[rgba(215,226,234,0.16)] gap-3">
+                      <div className="min-w-0">
+                        <span className="text-[14px] font-semibold uppercase tracking-[0.04em] text-[#D7E2EA] block">
+                          GitHub
+                        </span>
+                        <span className="text-[12px] font-light text-[#D7E2EA]/65 block">
+                          Sync repositories &amp; code exercises
+                        </span>
                       </div>
                       <button
-                        onClick={() => showToast("GitHub linked successfully")}
-                        className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors cursor-pointer"
+                        type="button"
+                        onClick={() => {
+                          const next = !githubLinked;
+                          setGithubLinked(next);
+                          localStorage.setItem("aifluence_social_github", String(next));
+                          showToast(next ? "GitHub connected" : "GitHub disconnected");
+                        }}
+                        className="prof-code text-[11px] uppercase tracking-wider shrink-0"
                       >
-                        Connect
+                        {githubLinked ? "Linked" : "Connect"}
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Discord</span>
-                        <span className="text-xs text-slate-400">Community role & study groups</span>
+                    <div className="flex items-center justify-between px-4 py-3.5 rounded-[22px] bg-[#111418] border-2 border-[rgba(215,226,234,0.16)] gap-3">
+                      <div className="min-w-0">
+                        <span className="text-[14px] font-semibold uppercase tracking-[0.04em] text-[#D7E2EA] block">
+                          Discord
+                        </span>
+                        <span className="text-[12px] font-light text-[#D7E2EA]/65 block">
+                          Community role &amp; study groups
+                        </span>
                       </div>
                       <button
-                        onClick={() => showToast("Discord linked successfully")}
-                        className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors cursor-pointer"
+                        type="button"
+                        onClick={() => {
+                          const next = !discordLinked;
+                          setDiscordLinked(next);
+                          localStorage.setItem("aifluence_social_discord", String(next));
+                          showToast(next ? "Discord connected" : "Discord disconnected");
+                        }}
+                        className="prof-code text-[11px] uppercase tracking-wider shrink-0"
                       >
-                        Connect
+                        {discordLinked ? "Linked" : "Connect"}
                       </button>
                     </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => setActiveModal(null)}
-                    className="w-full mt-5 py-3.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 border-b-4 border-cyan-800 active:border-b-0 active:translate-y-1 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all cursor-pointer"
+                    className="price mt-5 !py-3.5 !text-[0.85rem] uppercase tracking-[0.1em] cursor-pointer"
                   >
-                    DONE
+                    Done
                   </button>
                 </div>
               )}
@@ -808,74 +1015,50 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
               {/* ----------------- PRIVACY SETTINGS MODAL ----------------- */}
               {activeModal === "privacy" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-4">Privacy Settings</h3>
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Public Profile</span>
-                        <span className="text-xs text-slate-400">Allow other learners to see your streak & avatar</span>
-                      </div>
-                      <button
-                        onClick={() => setPublicProfile(!publicProfile)}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          publicProfile ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            publicProfile ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
+                  <p className="sub mb-1">Visibility &amp; Data</p>
+                  <h3 className="hh text-[1.5rem] mb-4 pr-10">Privacy Settings</h3>
 
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Searchable by Email</span>
-                        <span className="text-xs text-slate-400">Friends can search and add you as a study partner</span>
-                      </div>
-                      <button
-                        onClick={() => setSearchableByEmail(!searchableByEmail)}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          searchableByEmail ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            searchableByEmail ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
+                  <div className="space-y-3">
+                    <SettingsToggleRow
+                      title="Public Profile"
+                      description="Allow learners to view your streak & robot"
+                      checked={publicProfile}
+                      onChange={(next) => {
+                        setPublicProfile(next);
+                        localStorage.setItem("aifluence_pref_public_profile", String(next));
+                      }}
+                    />
 
-                    <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                      <div>
-                        <span className="text-sm font-bold text-white block">Share Milestones to Feed</span>
-                        <span className="text-xs text-slate-400">Celebrate major streak & unit achievements</span>
-                      </div>
-                      <button
-                        onClick={() => setShareMilestones(!shareMilestones)}
-                        className={`w-12 h-7 rounded-full transition-colors relative cursor-pointer ${
-                          shareMilestones ? "bg-cyan-600" : "bg-white/20"
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform absolute top-1 ${
-                            shareMilestones ? "left-6" : "left-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
+                    <SettingsToggleRow
+                      title="Searchable by Email"
+                      description="Friends can discover you as a study partner"
+                      checked={searchableByEmail}
+                      onChange={(next) => {
+                        setSearchableByEmail(next);
+                        localStorage.setItem("aifluence_pref_searchable_email", String(next));
+                      }}
+                    />
+
+                    <SettingsToggleRow
+                      title="Share Milestones"
+                      description="Celebrate major streak & unit clears"
+                      checked={shareMilestones}
+                      onChange={(next) => {
+                        setShareMilestones(next);
+                        localStorage.setItem("aifluence_pref_share_milestones", String(next));
+                      }}
+                    />
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => {
-                      showToast("✅ Privacy settings saved");
+                      showToast("Privacy settings saved");
                       setActiveModal(null);
                     }}
-                    className="w-full mt-5 py-3.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 border-b-4 border-cyan-800 active:border-b-0 active:translate-y-1 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all cursor-pointer"
+                    className="price mt-5 !py-3.5 !text-[0.85rem] uppercase tracking-[0.1em] cursor-pointer"
                   >
-                    SAVE SETTINGS
+                    Save Settings
                   </button>
                 </div>
               )}
@@ -883,85 +1066,114 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
               {/* ----------------- SUBSCRIPTION MODAL ----------------- */}
               {activeModal === "subscription" && (
                 <div>
-                  <div className="text-center mb-5">
-                    <span className="px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 text-black font-black text-xs uppercase tracking-wider inline-block mb-2">
+                  <div className="text-center mb-5 pt-1">
+                    <small className="block text-[0.72rem] font-semibold uppercase tracking-[0.2em] text-[#4FA3FF] mb-1">
                       Super AIfluence
-                    </span>
-                    <h3 className="text-xl font-black text-white">Upgrade Your Learning</h3>
-                    <p className="text-xs text-slate-400 mt-1">Accelerate your coding fluency with premium perks</p>
+                    </small>
+                    <h3 className="hh text-[1.75rem]">Upgrade Learning</h3>
+                    <p className="text-[13px] font-light text-[#D7E2EA]/75 mt-1">
+                      Accelerate your coding fluency with premium perks
+                    </p>
                   </div>
 
-                  <div className="space-y-3 mb-5">
-                    <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex items-start gap-3">
-                      <Zap className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-2.5 mb-5">
+                    <div className="p-3.5 rounded-[22px] bg-[#111418] border-2 border-[rgba(215,226,234,0.16)] flex items-start gap-3">
+                      <Zap className="w-5 h-5 text-[#FFE27A] shrink-0 mt-0.5" />
                       <div>
-                        <span className="text-sm font-bold text-white block">Unlimited Energy</span>
-                        <span className="text-xs text-slate-400">Never get interrupted when making mistakes in lessons</span>
+                        <span className="text-[14px] font-semibold uppercase tracking-[0.03em] text-white block">
+                          Unlimited Energy
+                        </span>
+                        <span className="text-[12px] font-light text-[#D7E2EA]/65">
+                          Never pause when testing tough solutions
+                        </span>
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex items-start gap-3">
-                      <Sparkles className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
+                    <div className="p-3.5 rounded-[22px] bg-[#111418] border-2 border-[rgba(215,226,234,0.16)] flex items-start gap-3">
+                      <Sparkles className="w-5 h-5 text-[#4FA3FF] shrink-0 mt-0.5" />
                       <div>
-                        <span className="text-sm font-bold text-white block">AI Tutor Explanations</span>
-                        <span className="text-xs text-slate-400">Instant step-by-step code guidance & syntax tips</span>
+                        <span className="text-[14px] font-semibold uppercase tracking-[0.03em] text-white block">
+                          AI Tutor Explanations
+                        </span>
+                        <span className="text-[12px] font-light text-[#D7E2EA]/65">
+                          Step-by-step code guidance &amp; pattern breakdowns
+                        </span>
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex items-start gap-3">
-                      <Flame className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                    <div className="p-3.5 rounded-[22px] bg-[#111418] border-2 border-[rgba(215,226,234,0.16)] flex items-start gap-3">
+                      <Flame className="w-5 h-5 text-[#FF7A7A] shrink-0 mt-0.5" />
                       <div>
-                        <span className="text-sm font-bold text-white block">Monthly Streak Repair</span>
-                        <span className="text-xs text-slate-400">Automatically restore a lost streak once every month</span>
+                        <span className="text-[14px] font-semibold uppercase tracking-[0.03em] text-white block">
+                          Monthly Streak Repair
+                        </span>
+                        <span className="text-[12px] font-light text-[#D7E2EA]/65">
+                          Automatically restore a missed day once per month
+                        </span>
                       </div>
                     </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => {
-                      showToast("🎉 2-Week Free Trial activated!");
+                      showToast("2-Week Free Trial activated");
                       setActiveModal(null);
                     }}
-                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-600 to-cyan-400 hover:opacity-95 text-white font-black text-sm uppercase tracking-wider transition-all cursor-pointer shadow-lg"
+                    className="price !py-3.5 !text-[0.85rem] uppercase tracking-[0.1em] cursor-pointer"
                   >
-                    START 2 WEEKS FREE
+                    Start 2 Weeks Free
                   </button>
-                  <p className="text-[11px] text-center text-slate-400 mt-2">Then $6.99/mo. Cancel anytime.</p>
+                  <p className="text-[11px] font-light text-center text-[#D7E2EA]/55 mt-2.5">
+                    Then $6.99/mo. Cancel anytime.
+                  </p>
                 </div>
               )}
 
               {/* ----------------- HELP CENTER MODAL ----------------- */}
               {activeModal === "help" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-3">Help Center & FAQ</h3>
-                  <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
-                    <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
-                      <span className="text-xs font-bold text-sky-400 block mb-1">How do streaks work?</span>
-                      <p className="text-xs text-slate-300">
-                        Complete at least one lesson or code puzzle every day before midnight to keep your streak alive.
+                  <p className="sub mb-1">FAQ &amp; Guides</p>
+                  <h3 className="hh text-[1.5rem] mb-4 pr-10">Help Center</h3>
+
+                  <div className="space-y-2.5 max-h-68 overflow-y-auto pr-1">
+                    <div className="p-3.5 rounded-[20px] bg-[#111418] border border-[rgba(215,226,234,0.16)]">
+                      <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4FA3FF] block mb-1">
+                        How do streaks work?
+                      </span>
+                      <p className="text-[13px] font-light text-[#D7E2EA]/80 leading-relaxed">
+                        Complete at least one lesson or practice challenge each day before midnight
+                        to keep your learning streak alive.
                       </p>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
-                      <span className="text-xs font-bold text-sky-400 block mb-1">How do I customize my robot avatar?</span>
-                      <p className="text-xs text-slate-300">
-                        Visit your Profile tab (Lumi) and click "Customize Robot". You can adjust chassis, head, visor, antenna, paint, and aura glow!
+                    <div className="p-3.5 rounded-[20px] bg-[#111418] border border-[rgba(215,226,234,0.16)]">
+                      <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4FA3FF] block mb-1">
+                        How do I customize my robot?
+                      </span>
+                      <p className="text-[13px] font-light text-[#D7E2EA]/80 leading-relaxed">
+                        Open your Profile tab and choose Customize Bot to adjust chassis, visor,
+                        paint, and glow aura.
                       </p>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
-                      <span className="text-xs font-bold text-sky-400 block mb-1">What are Gems and Energy for?</span>
-                      <p className="text-xs text-slate-300">
-                        Energy lets you attempt lesson questions. Gems allow you to purchase streak freezes and robot cosmetics in the shop.
+                    <div className="p-3.5 rounded-[20px] bg-[#111418] border border-[rgba(215,226,234,0.16)]">
+                      <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4FA3FF] block mb-1">
+                        What are Gems &amp; Shields for?
+                      </span>
+                      <p className="text-[13px] font-light text-[#D7E2EA]/80 leading-relaxed">
+                        Spend Gems in the Store for Streak Shields, Time Boosts, chests, and Scholar
+                        ID Cards.
                       </p>
                     </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => setActiveModal(null)}
-                    className="w-full mt-4 py-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border-2 border-white/15 text-white font-black text-sm uppercase tracking-wider transition-colors cursor-pointer"
+                    className="price use mt-4 !py-3 !w-full cursor-pointer"
                   >
-                    CLOSE
+                    Close
                   </button>
                 </div>
               )}
@@ -969,26 +1181,31 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
               {/* ----------------- FEEDBACK MODAL ----------------- */}
               {activeModal === "feedback" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-2">Send Feedback</h3>
-                  <p className="text-xs text-slate-400 mb-4">
-                    Help us improve your AI learning journey. Tell us what you love or what we should fix!
+                  <p className="sub mb-1">Share Your Thoughts</p>
+                  <h3 className="hh text-[1.5rem] mb-2 pr-10">Send Feedback</h3>
+                  <p className="text-[13px] font-light text-[#D7E2EA]/70 mb-4">
+                    Help improve your learning journey. Tell us what works well or what we should
+                    refine.
                   </p>
 
                   <div className="space-y-4">
                     <div>
-                      <span className="text-xs font-bold text-slate-300 block mb-2">Rate your experience:</span>
-                      <div className="flex items-center justify-center gap-3">
+                      <span className="text-[0.72rem] font-semibold uppercase tracking-[0.12em] text-[#D7E2EA]/75 block mb-2">
+                        Rate Experience
+                      </span>
+                      <div className="flex items-center justify-center gap-2.5">
                         {[1, 2, 3, 4, 5].map((star) => (
                           <button
                             key={star}
+                            type="button"
                             onClick={() => setFeedbackRating(star)}
-                            className="p-2 transition-transform hover:scale-125 cursor-pointer"
+                            className="p-2 rounded-full hover:bg-white/[0.06] transition-transform hover:scale-110 cursor-pointer"
                           >
                             <Star
                               className={`w-7 h-7 ${
                                 star <= feedbackRating
-                                  ? "text-amber-400 fill-amber-400"
-                                  : "text-slate-600"
+                                  ? "text-[#FFE27A] fill-[#FFE27A]"
+                                  : "text-[#D7E2EA]/25"
                               }`}
                             />
                           </button>
@@ -997,7 +1214,7 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="text-xs font-bold text-slate-300 block mb-1 uppercase tracking-wider">
+                      <label className="text-[0.72rem] font-semibold text-[#D7E2EA]/75 block mb-1.5 uppercase tracking-[0.12em]">
                         Your Feedback
                       </label>
                       <textarea
@@ -1005,16 +1222,17 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
                         value={feedbackText}
                         onChange={(e) => setFeedbackText(e.target.value)}
                         placeholder="Tell us what you think..."
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.06] border border-white/15 text-white text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 resize-none"
+                        className="w-full px-4 py-3 rounded-[22px] bg-[#0C0C0C] border-2 border-[rgba(215,226,234,0.32)] text-white text-sm focus:outline-none focus:border-[#4FA3FF] resize-none"
                       />
                     </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={handleSubmitFeedback}
-                    className="w-full mt-5 py-3.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 border-b-4 border-cyan-800 active:border-b-0 active:translate-y-1 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all cursor-pointer"
+                    className="price mt-5 !py-3.5 !text-[0.85rem] uppercase tracking-[0.1em] cursor-pointer"
                   >
-                    SUBMIT FEEDBACK
+                    Submit Feedback
                   </button>
                 </div>
               )}
@@ -1022,76 +1240,86 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
               {/* ----------------- SIGN OUT CONFIRMATION MODAL ----------------- */}
               {activeModal === "signout" && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-2">Sign out of AIfluence?</h3>
-                  <p className="text-xs text-slate-300 mb-5">
-                    Your avatar customizer data, unlocked badges, and streak status are safely stored on your device profile.
+                  <p className="sub mb-1">Session</p>
+                  <h3 className="hh text-[1.5rem] mb-2 pr-10">Sign Out?</h3>
+                  <p className="text-[13px] font-light text-[#D7E2EA]/75 mb-5 leading-relaxed">
+                    Your avatar design, unlocked badges, and streak progress remain saved on your
+                    profile.
                   </p>
 
                   <div className="space-y-2.5">
                     <button
+                      type="button"
                       onClick={handleSignOutConfirm}
-                      className="w-full py-3.5 rounded-2xl bg-rose-500 hover:bg-rose-600 border-b-4 border-rose-700 active:border-b-0 active:translate-y-1 text-white font-black text-sm uppercase tracking-wider transition-all cursor-pointer shadow-md"
+                      className="w-full py-3.5 rounded-full bg-gradient-to-r from-[#8E0E24] to-[#E11D48] border-2 border-[#FF8A96]/70 text-white font-bold text-[0.85rem] uppercase tracking-[0.1em] transition-all hover:brightness-110 cursor-pointer"
                     >
-                      SIGN OUT
+                      Sign Out
                     </button>
                     <button
+                      type="button"
                       onClick={() => setActiveModal(null)}
-                      className="w-full py-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border-2 border-white/15 text-white font-black text-sm uppercase tracking-wider transition-colors cursor-pointer"
+                      className="price use !py-3 !w-full cursor-pointer"
                     >
-                      CANCEL
+                      Cancel
                     </button>
                   </div>
                 </div>
               )}
 
               {/* ----------------- LEGAL INFO MODALS ----------------- */}
-              {(activeModal === "terms" || activeModal === "privacy_policy" || activeModal === "acknowledgements") && (
+              {(activeModal === "terms" ||
+                activeModal === "privacy_policy" ||
+                activeModal === "acknowledgements") && (
                 <div>
-                  <h3 className="text-lg font-black text-white mb-3">
+                  <p className="sub mb-1">Legal</p>
+                  <h3 className="hh text-[1.45rem] mb-3 pr-10">
                     {activeModal === "terms"
                       ? "Terms of Service"
                       : activeModal === "privacy_policy"
                       ? "Privacy Policy"
                       : "Acknowledgements"}
                   </h3>
-                  <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 text-xs text-slate-300 space-y-2 max-h-60 overflow-y-auto pr-1 leading-relaxed">
+                  <div className="p-4 rounded-[22px] bg-[#111418] border border-[rgba(215,226,234,0.16)] text-[13px] font-light text-[#D7E2EA]/80 space-y-2.5 max-h-60 overflow-y-auto leading-relaxed">
                     {activeModal === "terms" && (
                       <>
                         <p>
-                          Welcome to AIfluence! By using our platform, you agree to engage in constructive, honorable coding learning.
+                          Welcome to AIfluence! By using the platform, you agree to use all lessons
+                          and challenges for constructive coding and AI skill development.
                         </p>
                         <p>
-                          All lessons, robot customizer assets, and gamified streak achievements are provided for educational and personal skill development.
+                          Course modules, robot studio customizations, and streak rewards are
+                          provided for personal and classroom learning.
                         </p>
                       </>
                     )}
                     {activeModal === "privacy_policy" && (
                       <>
                         <p>
-                          Your privacy is of utmost importance. AIfluence preserves learning progress, streak milestones, and avatar designs locally on your browser.
+                          Your privacy matters. AIfluence stores learning progress, streak history,
+                          and avatar customization securely on your profile and device storage.
                         </p>
                         <p>
-                          We never sell personal information or share student telemetry with third-party advertisers.
+                          We never sell personal information or share student data with third-party
+                          advertisers.
                         </p>
                       </>
                     )}
                     {activeModal === "acknowledgements" && (
                       <>
                         <p>
-                          AIfluence is inspired by world-class language and algorithmic education interfaces like Duolingo.
-                        </p>
-                        <p>
-                          Special thanks to the open-source community, Tailwind CSS, Lucide icons, and modern web standards.
+                          Special thanks to the open-source ecosystem including React, Tailwind CSS,
+                          Lucide Icons, Motion, and modern web platform standards.
                         </p>
                       </>
                     )}
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => setActiveModal(null)}
-                    className="w-full mt-4 py-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border-2 border-white/15 text-white font-black text-sm uppercase tracking-wider transition-colors cursor-pointer"
+                    className="price use mt-4 !py-3 !w-full cursor-pointer"
                   >
-                    CLOSE
+                    Close
                   </button>
                 </div>
               )}
@@ -1099,6 +1327,6 @@ export const MoreSettingsPage: React.FC<MoreSettingsPageProps> = ({
           </div>
         )}
       </AnimatePresence>
-    </div>
+    </main>
   );
 };

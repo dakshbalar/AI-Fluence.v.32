@@ -12,15 +12,10 @@ import {
   Search,
   Volume2,
   Bell,
-  Flame,
-  Calendar,
-  Clock,
   Award,
   Star,
   Gem,
 } from "lucide-react";
-import { getStoredStreakData, getStreakMilestones } from "../../services/streakEngine";
-import { activeLearningTracker } from "../../services/activeLearningTracker";
 import { AIfluenceAvatar, normalizeRobotConfig } from "../avatar/AIfluenceAvatar";
 import { AvatarStudioModal } from "../avatar/AvatarStudioModal";
 import { UserProfileModal } from "./UserProfileModal";
@@ -88,6 +83,7 @@ export const AvatarProfilePage: React.FC<AvatarProfilePageProps> = ({
   const [isAddFriendsOpen, setIsAddFriendsOpen] = useState<boolean>(false);
   const [friendSearchInput, setFriendSearchInput] = useState<string>("");
   const { user, profile: authProfile } = useAuth();
+
   const [friendRequests, setFriendRequests] = useState<FriendRequestItem[]>([]);
   const [friendsList, setFriendsList] = useState<FriendProfile[]>([]);
   const [isSendingRequest, setIsSendingRequest] = useState<boolean>(false);
@@ -534,146 +530,13 @@ export const AvatarProfilePage: React.FC<AvatarProfilePageProps> = ({
         </div>
       </section>
 
-      {/* 8. STREAK ENGINE ANALYTICS & CALENDAR */}
-      <section className="prof-sec fade in my-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-white/10 pb-2">
-          <div className="flex items-center gap-2">
-            <Flame className="w-5 h-5 text-amber-400 fill-amber-400" />
-            <h2 className="hh text-base font-black text-white uppercase font-kanit">
-              Learning Streak Engine
-            </h2>
-          </div>
-          <span className="text-xs font-mono font-bold text-amber-300">
-            🔥 {getStoredStreakData(user?.uid || "guest_user").currentStreak} DAY STREAK
-          </span>
-        </div>
-
-        {/* 4-Stat Box Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="bg-[#121418] border border-amber-400/30 rounded-2xl p-3 text-center">
-            <span className="text-[10px] font-black uppercase text-slate-400 block mb-0.5">
-              Current Streak
-            </span>
-            <div className="text-base sm:text-lg font-black font-mono text-amber-300 flex items-center justify-center gap-1">
-              <span>🔥</span>
-              <span>{getStoredStreakData(user?.uid || "guest_user").currentStreak} Days</span>
-            </div>
-          </div>
-
-          <div className="bg-[#121418] border border-white/10 rounded-2xl p-3 text-center">
-            <span className="text-[10px] font-black uppercase text-slate-400 block mb-0.5">
-              Longest Streak
-            </span>
-            <div className="text-base sm:text-lg font-black font-mono text-amber-400 flex items-center justify-center gap-1">
-              <span>🏆</span>
-              <span>{getStoredStreakData(user?.uid || "guest_user").longestStreak} Days</span>
-            </div>
-          </div>
-
-          <div className="bg-[#121418] border border-white/10 rounded-2xl p-3 text-center">
-            <span className="text-[10px] font-black uppercase text-slate-400 block mb-0.5">
-              Total Completed
-            </span>
-            <div className="text-base sm:text-lg font-black font-mono text-emerald-400 flex items-center justify-center gap-1">
-              <span>✅</span>
-              <span>{getStoredStreakData(user?.uid || "guest_user").totalCompletedDays} Days</span>
-            </div>
-          </div>
-
-          <div className="bg-[#121418] border border-white/10 rounded-2xl p-3 text-center">
-            <span className="text-[10px] font-black uppercase text-slate-400 block mb-0.5">
-              Learning Hours
-            </span>
-            <div className="text-base sm:text-lg font-black font-mono text-sky-400 flex items-center justify-center gap-1">
-              <Clock className="w-4 h-4" />
-              <span>{(14.5).toFixed(1)} hrs</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Interactive 14-Day Streak Calendar */}
-        <div className="bg-[#121418] border border-white/10 rounded-2xl p-4 space-y-2">
-          <div className="flex items-center justify-between text-xs font-black uppercase text-slate-300">
-            <span className="flex items-center gap-1.5 font-kanit">
-              <Calendar className="w-4 h-4 text-sky-400" />
-              <span>14-DAY STREAK CALENDAR</span>
-            </span>
-            <span className="text-[10px] font-mono text-emerald-400">ACTIVE ROUTINE</span>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1.5 pt-1">
-            {Array.from({ length: 14 }).map((_, i) => {
-              const d = new Date();
-              d.setDate(d.getDate() - (13 - i));
-              const isToday = i === 13;
-              const isCompleted = i >= 2 && i < 14; // Demo active days
-
-              return (
-                <div
-                  key={i}
-                  className={`p-2 rounded-xl text-center border transition-all ${
-                    isToday
-                      ? "bg-amber-400/20 border-amber-400 text-amber-300 font-black shadow-[0_0_10px_rgba(245,158,11,0.3)]"
-                      : isCompleted
-                      ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300 font-bold"
-                      : "bg-[#090b0e] border-white/10 text-slate-500"
-                  }`}
-                >
-                  <span className="text-[9px] block uppercase font-mono">
-                    {d.toLocaleDateString("en-US", { weekday: "narrow" })}
-                  </span>
-                  <span className="text-xs font-black font-mono block mt-0.5">
-                    {d.getDate()}
-                  </span>
-                  <span className="text-[10px] block mt-0.5">
-                    {isCompleted ? "🔥" : "⚪"}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Milestone Rewards Row */}
-        <div className="space-y-2 pt-1">
-          <span className="text-xs font-black uppercase tracking-wider text-slate-300 block font-kanit">
-            🏅 STREAK MILESTONE REWARDS
-          </span>
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-            {[3, 7, 15, 30, 60, 100].map((m) => {
-              const current = getStoredStreakData(user?.uid || "guest_user").currentStreak;
-              const reached = current >= m;
-
-              return (
-                <div
-                  key={m}
-                  className={`p-2.5 rounded-2xl border text-center space-y-1 transition-all ${
-                    reached
-                      ? "bg-amber-400/15 border-amber-400/50 text-amber-300 shadow-md"
-                      : "bg-[#121418] border-white/10 text-slate-500 opacity-60"
-                  }`}
-                >
-                  <span className="text-base block">{reached ? "🏆" : "🔒"}</span>
-                  <span className="text-xs font-black uppercase font-mono block">
-                    {m} Days
-                  </span>
-                  <span className="text-[9px] font-bold uppercase block text-slate-400">
-                    {reached ? "Unlocked" : `Need ${m - current}d`}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* 9. OVERVIEW STATS (2x2 GRID) */}
+      {/* 8. OVERVIEW STATS (2x2 GRID) */}
       <div className="prof-h3 fade in">Overview</div>
       <div className="prof-ov fade in">
-        <div>🔥 {getStoredStreakData(user?.uid || "guest_user").currentStreak} days</div>
-        <div>⚡ {gamification.xp || 800} XP</div>
+        <div>💎 {(gamification.diamonds || 0).toLocaleString()} Gems</div>
+        <div>⚡ {(gamification.xp || 0).toLocaleString()} XP</div>
         <div>🏆 {currentLeague.name || "Bronze"}</div>
-        <div>🏅 0 top finishes</div>
+        <div>📚 {displayHistory.length} Level{displayHistory.length === 1 ? "" : "s"} Played</div>
       </div>
 
       {/* 9. LEVEL HISTORY SECTION */}

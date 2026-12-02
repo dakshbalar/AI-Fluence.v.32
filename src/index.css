@@ -703,6 +703,277 @@ svg.path {
   animation: sh 0.4s;
 }
 
+/* =========================================================================
+   THEORY MAP: 3D HARDCOVER BOOK NODES (.book-node)
+   ========================================================================= */
+.book-node {
+  position: relative;
+  width: 92px;
+  height: 106px;
+  border-radius: 7px 18px 14px 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-left: 14px;
+  padding-bottom: 12px;
+  border: 0;
+  color: var(--on);
+  transition: transform 0.15s, box-shadow 0.25s;
+  cursor: pointer;
+  overflow: visible;
+}
+
+.book-node:active {
+  transform: translateY(4px);
+}
+
+.book-node .book-spine {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 15px;
+  border-radius: 7px 0 0 7px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.22) 0%, rgba(0, 0, 0, 0.18) 65%, rgba(0, 0, 0, 0.4) 100%);
+  border-right: 2px solid rgba(0, 0, 0, 0.35);
+  box-shadow: inset 2px 0 4px rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.book-node .book-spine::before,
+.book-node .book-spine::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.book-node .book-spine::before {
+  top: 16px;
+}
+
+.book-node .book-spine::after {
+  bottom: 22px;
+}
+
+.book-node .book-cover-frame {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  bottom: 17px;
+  left: 20px;
+  border-radius: 4px 11px 8px 4px;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.book-node .book-pages {
+  position: absolute;
+  left: 6px;
+  right: 2px;
+  bottom: 0;
+  height: 12px;
+  border-radius: 0 0 11px 5px;
+  background: repeating-linear-gradient(
+    180deg,
+    #f8fafc 0px,
+    #f8fafc 2px,
+    #cbd5e1 2px,
+    #cbd5e1 4px
+  );
+  border-top: 2px solid rgba(0, 0, 0, 0.3);
+  border-right: 2px solid rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.book-node .book-ribbon {
+  position: absolute;
+  right: 16px;
+  bottom: -10px;
+  width: 13px;
+  height: 17px;
+  background: linear-gradient(180deg, #ff4b5c 0%, #be123c 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.7));
+  pointer-events: none;
+  z-index: 1;
+}
+
+.book-node .book-tag {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 800 0.56rem var(--mono);
+  letter-spacing: 0.08em;
+  opacity: 0.85;
+  margin-bottom: 1px;
+}
+
+.book-node .book-num {
+  position: relative;
+  z-index: 3;
+  font-weight: 900;
+  font-size: 2.35rem;
+  line-height: 1;
+  text-shadow: 0 3px 0 rgba(1, 11, 31, 0.42);
+}
+
+/* CURRENT ACTIVE THEORY BOOK */
+.book-node.cur {
+  background: linear-gradient(155deg, var(--b1), var(--b2) 56%, var(--b3));
+  box-shadow: 0 8px 0 var(--b0),
+              inset 4px 4px 12px rgba(255, 255, 255, 0.48),
+              inset -5px -5px 12px rgba(0, 0, 0, 0.3),
+              0 0 48px rgba(var(--rgb), 0.8);
+  outline: 2.5px solid rgba(255, 255, 255, 0.92);
+  outline-offset: -3px;
+  animation: plBook 2s ease-in-out infinite;
+}
+
+@keyframes plBook {
+  50% {
+    box-shadow: 0 8px 0 var(--b0),
+                inset 4px 4px 12px rgba(255, 255, 255, 0.48),
+                inset -5px -5px 12px rgba(0, 0, 0, 0.3),
+                0 0 74px rgba(var(--rgb), 1);
+  }
+}
+
+/* COMPLETED 1-2 STAR THEORY BOOK */
+.book-node.done {
+  background: linear-gradient(155deg, #ffffff, var(--b1) 42%, var(--b2));
+  color: #0C0C0C;
+  box-shadow: 0 8px 0 var(--b3),
+              0 0 34px rgba(var(--rgb), 0.55),
+              inset 4px 4px 12px rgba(255, 255, 255, 0.72),
+              inset -5px -5px 12px rgba(0, 0, 0, 0.2);
+  outline: 2.5px solid #fff;
+  outline-offset: -3px;
+}
+
+.book-node.done .book-num {
+  text-shadow: none;
+}
+
+.book-node.done .book-cover-frame {
+  border-color: rgba(12, 12, 12, 0.22);
+}
+
+/* 3-STAR MASTERED GOLDEN TOME */
+.book-node.three-stars {
+  background: linear-gradient(155deg, #FFF9D2 0%, #FFD700 32%, #F59E0B 68%, #B45309 100%) !important;
+  color: #381A00 !important;
+  outline: 3px solid #FFF399 !important;
+  outline-offset: -4px;
+  box-shadow: 0 8px 0 #78350F,
+              inset 5px 5px 14px rgba(255, 255, 255, 0.85),
+              inset -6px -6px 14px rgba(0, 0, 0, 0.35),
+              0 0 40px rgba(255, 215, 0, 0.85),
+              0 0 80px rgba(245, 158, 11, 0.5) !important;
+  animation: goldBookShimmer 3s ease-in-out infinite !important;
+}
+
+.book-node.three-stars .book-tag {
+  color: #78350F !important;
+  opacity: 0.9;
+}
+
+.book-node.three-stars .book-num {
+  color: #381A00 !important;
+  text-shadow: 0 2px 0 rgba(255, 255, 255, 0.65) !important;
+}
+
+.book-node.three-stars .book-pages {
+  background: repeating-linear-gradient(
+    180deg,
+    #fef3c7 0px,
+    #fef3c7 2px,
+    #fcd34d 2px,
+    #fcd34d 4px
+  );
+}
+
+.book-node.three-stars .book-cover-frame {
+  border-color: rgba(120, 53, 15, 0.32);
+}
+
+@keyframes goldBookShimmer {
+  0%, 100% {
+    box-shadow: 0 8px 0 #78350F,
+                inset 5px 5px 14px rgba(255, 255, 255, 0.85),
+                inset -6px -6px 14px rgba(0, 0, 0, 0.35),
+                0 0 35px rgba(255, 215, 0, 0.85),
+                0 0 75px rgba(245, 158, 11, 0.45);
+    transform: translateY(0);
+  }
+  50% {
+    box-shadow: 0 8px 0 #78350F,
+                inset 5px 5px 16px rgba(255, 255, 255, 0.95),
+                inset -6px -6px 14px rgba(0, 0, 0, 0.35),
+                0 0 55px rgba(255, 225, 60, 1),
+                0 0 100px rgba(255, 185, 20, 0.75);
+    transform: translateY(-2px);
+  }
+}
+
+/* LOCKED THEORY BOOK */
+.book-node.lock {
+  background: linear-gradient(155deg, #1b2333, #0e1420);
+  box-shadow: 0 8px 0 #06090e,
+              0 0 22px rgba(var(--rgb), 0.22),
+              inset 3px 3px 10px rgba(255, 255, 255, 0.12);
+  border: 2px solid rgba(var(--rgb), 0.35);
+  color: rgba(var(--rgb), 0.85);
+}
+
+.book-node.lock:hover {
+  border-color: rgba(var(--rgb), 0.6);
+  box-shadow: 0 8px 0 #06090e, 0 0 30px rgba(var(--rgb), 0.4);
+}
+
+.book-node.lock .book-pages {
+  background: repeating-linear-gradient(
+    180deg,
+    #334155 0px,
+    #334155 2px,
+    #1e293b 2px,
+    #1e293b 4px
+  );
+  border-top-color: rgba(var(--rgb), 0.25);
+}
+
+.book-node.lock .book-cover-frame {
+  border-color: rgba(var(--rgb), 0.22);
+}
+
+.book-node.lock .book-ribbon {
+  background: linear-gradient(180deg, #475569 0%, #1e293b 100%);
+  opacity: 0.7;
+}
+
+.book-node.lock .book-lock-icon {
+  position: relative;
+  z-index: 3;
+  width: 30px;
+  height: 30px;
+  margin-top: 2px;
+  filter: drop-shadow(0 0 8px rgba(var(--rgb), 0.5));
+}
+
+.book-node.shake {
+  animation: sh 0.4s;
+}
+
 @keyframes sh {
   25% {
     transform: translateX(-6px);
@@ -813,6 +1084,30 @@ svg.path {
   font-size: 1.1rem;
   font-weight: 800;
   letter-spacing: 0.02em;
+}
+
+@keyframes fabClaimBlink {
+  0%, 100% {
+    border-color: rgba(250, 204, 21, 0.95);
+    box-shadow: 0 6px 0 #05070b, 0 0 18px rgba(250, 204, 21, 0.65), 0 0 36px rgba(var(--rgb), 0.75), inset 0 0 14px rgba(250, 204, 21, 0.25);
+    transform: translateY(0) scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    border-color: #ffffff;
+    box-shadow: 0 6px 0 #05070b, 0 0 34px rgba(250, 204, 21, 1), 0 0 56px rgba(var(--rgb), 1), inset 0 0 20px rgba(255, 255, 255, 0.35);
+    transform: translateY(-2px) scale(1.045);
+    filter: brightness(1.18);
+  }
+}
+
+.fab.has-claim {
+  animation: fabClaimBlink 1s ease-in-out infinite;
+}
+
+.fab.has-claim:active {
+  animation: none;
+  transform: scale(0.96);
 }
 
 .theory {
@@ -3610,423 +3905,3 @@ small.k {
   pointer-events: none;
   z-index: 2;
 }
-
-/* =========================================================================
-   PROMPT ENGINEERING NATIVE INTERACTIVE THEORY PLAYER (.pe-*)
-   GPU-composited animations & zero-lag styling matching HTML prototype
-   ========================================================================= */
-.pe-root {
-  --pri: #19b8ff;
-  --b2: #0a7bff;
-  --sh: #0a4aa8;
-  --glow: rgba(20, 110, 255, 0.5);
-  --ok: #19e39a;
-  --bad: #ff4b5c;
-  --line: #2a2d36;
-  font-family: 'Nunito', system-ui, sans-serif;
-  font-weight: 800;
-}
-
-.pe-root[data-pe-th="pink"] {
-  --pri: #ff3d9a;
-  --b2: #f0086a;
-  --sh: #9a0f4a;
-  --glow: rgba(210, 20, 110, 0.5);
-}
-
-.pe-root[data-pe-th="red"] {
-  --pri: #ff3b4e;
-  --b2: #d4002a;
-  --sh: #7a0014;
-  --glow: rgba(210, 20, 30, 0.5);
-}
-
-.pe-aura {
-  position: fixed;
-  left: 50%;
-  top: 36%;
-  width: 130vmin;
-  height: 130vmin;
-  margin: -65vmin;
-  background: radial-gradient(circle, var(--glow), transparent 62%);
-  animation: pe-br 6s ease-in-out infinite;
-  will-change: transform, opacity;
-  pointer-events: none;
-}
-
-@keyframes pe-br {
-  50% {
-    transform: translate3d(0, 0, 0) scale(1.18);
-    opacity: 0.65;
-  }
-}
-
-.pe-top {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-}
-
-.pe-top i {
-  flex: 1;
-  height: 8px;
-  border-radius: 9px;
-  background: #1b1d26;
-  transition: background 0.25s ease, box-shadow 0.25s ease;
-}
-
-.pe-top i.on {
-  background: linear-gradient(90deg, var(--pri), var(--b2));
-  box-shadow: 0 0 10px var(--pri);
-}
-
-.pe-x {
-  width: 34px;
-  height: 34px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.1);
-  margin-left: 6px;
-  font-size: 1.2rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  cursor: pointer;
-}
-
-.pe-sc {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  animation: pe-in 0.45s ease-out;
-  will-change: transform, opacity;
-}
-
-.pe-sc.out {
-  animation: pe-out 0.28s ease-in forwards;
-}
-
-@keyframes pe-in {
-  from {
-    opacity: 0;
-    transform: scale(0.94);
-  }
-}
-
-@keyframes pe-out {
-  to {
-    opacity: 0;
-    transform: scale(1.06);
-  }
-}
-
-.pe-stage {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  position: relative;
-  text-align: center;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.pe-stage::-webkit-scrollbar {
-  display: none;
-}
-
-.pe-pop {
-  animation: pe-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both;
-}
-
-@keyframes pe-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.3) translate3d(0, 20px, 0);
-  }
-}
-
-.pe-row {
-  display: flex;
-  gap: 10px;
-  justify-content: center;
-  flex-wrap: wrap;
-}
-
-.pe-pip {
-  width: 150px;
-  position: relative;
-  animation: pe-bob 3s ease-in-out infinite;
-  will-change: transform;
-}
-
-.pe-pip.sm {
-  width: 96px;
-}
-
-@keyframes pe-bob {
-  50% {
-    transform: translate3d(0, -9px, 0);
-  }
-}
-
-.pe-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  border: 2px solid var(--pri);
-  border-radius: 99px;
-  padding: 7px 15px;
-  font-weight: 900;
-  font-size: 0.98rem;
-  background: rgba(0, 0, 0, 0.48);
-  box-shadow: 0 0 16px var(--glow);
-  color: #fff;
-}
-
-.pe-tag svg {
-  color: var(--pri);
-}
-
-button.pe-tag {
-  cursor: pointer;
-  transition: transform 0.12s ease;
-}
-
-button.pe-tag:active {
-  transform: scale(0.94);
-}
-
-.pe-mach {
-  position: relative;
-  border: 3px solid var(--pri);
-  border-radius: 28px;
-  padding: 14px 34px;
-  background: rgba(0, 0, 0, 0.55);
-  box-shadow: 0 0 34px var(--glow);
-  font-size: 1.15rem;
-  animation: pe-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes pe-pulse {
-  50% {
-    box-shadow: 0 0 52px var(--glow);
-  }
-}
-
-.pe-mach b {
-  display: block;
-  font-size: 2.8rem;
-  color: var(--pri);
-}
-
-.pe-fly {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  white-space: nowrap;
-  font-size: 0.8rem;
-  animation: pe-fly 0.9s ease-in forwards;
-  pointer-events: none;
-}
-
-@keyframes pe-fly {
-  to {
-    transform: translate3d(-50%, 150px, 0) scale(0.2);
-    opacity: 0;
-  }
-}
-
-.pe-meter {
-  width: 100%;
-  max-width: 300px;
-}
-
-.pe-meter .bar {
-  height: 22px;
-  border-radius: 99px;
-  background: #1b1d26;
-  overflow: hidden;
-}
-
-.pe-meter .bar div {
-  height: 100%;
-  border-radius: 99px;
-  background: linear-gradient(90deg, #ff7a59, #ffc02e, #22c55e);
-  box-shadow: 0 0 16px rgba(255, 190, 50, 0.6);
-  transition: width 0.8s cubic-bezier(0.3, 0.9, 0.4, 1);
-}
-
-.pe-meter p {
-  margin-top: 6px;
-  color: #9fb0c8;
-  font-size: 0.95rem;
-}
-
-.pe-meter p b {
-  color: #fff;
-}
-
-.pe-shake {
-  animation: pe-sh 0.45s;
-}
-
-@keyframes pe-sh {
-  25% {
-    transform: translate3d(-9px, 0, 0);
-  }
-  75% {
-    transform: translate3d(9px, 0, 0);
-  }
-}
-
-.pe-sub {
-  min-height: 132px;
-  max-height: 165px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  font-size: clamp(1.38rem, 5.8vw, 1.95rem);
-  line-height: 1.25;
-  font-weight: 900;
-  text-shadow: 0 2px 0 #000, 0 0 18px #000;
-  padding: 6px 4px;
-}
-
-.pe-w {
-  display: inline-block;
-  animation: pe-wi 0.28s cubic-bezier(0.3, 1.5, 0.5, 1) both;
-}
-
-.pe-w.k {
-  color: var(--pri);
-  text-shadow: 0 0 22px var(--pri), 0 2px 0 #000;
-}
-
-@keyframes pe-wi {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.82);
-  }
-}
-
-.pe-btn {
-  border-radius: 20px;
-  background: linear-gradient(180deg, var(--pri), var(--b2));
-  color: #fff;
-  font-weight: 900;
-  font-size: 1.05rem;
-  padding: 14px 26px;
-  box-shadow: 0 6px 0 var(--sh), 0 10px 28px var(--glow);
-  cursor: pointer;
-  transition: transform 0.1s ease, box-shadow 0.1s ease;
-}
-
-.pe-btn:active {
-  transform: translateY(4px);
-  box-shadow: 0 2px 0 var(--sh);
-}
-
-.pe-opt {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: rgba(255, 255, 255, 0.07);
-  border: 2px solid rgba(255, 255, 255, 0.16);
-  border-bottom-width: 5px;
-  border-radius: 18px;
-  padding: 13px 16px;
-  margin-top: 10px;
-  font-size: 1.05rem;
-  color: #fff;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.pe-opt.ok {
-  border-color: var(--ok);
-  background: rgba(25, 227, 154, 0.15);
-}
-
-.pe-opt.no {
-  border-color: var(--bad);
-  background: rgba(255, 75, 92, 0.15);
-}
-
-.pe-stars {
-  display: flex;
-  gap: 6px;
-  color: #ffc02e;
-}
-
-.pe-stars svg {
-  width: 48px;
-  animation: pe-pop 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) both;
-}
-
-.pe-conf {
-  position: absolute;
-  top: -10px;
-  width: 10px;
-  height: 16px;
-  border-radius: 3px;
-  animation: pe-fall 1.9s ease-in forwards;
-  pointer-events: none;
-}
-
-@keyframes pe-fall {
-  to {
-    transform: translate3d(0, 480px, 0) rotate(540deg);
-    opacity: 0;
-  }
-}
-
-.pe-bub {
-  max-width: 100%;
-  text-align: left;
-  font-size: 1.02rem;
-  line-height: 1.35;
-  padding: 12px 16px;
-  border-radius: 18px 18px 18px 6px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 2px solid rgba(255, 255, 255, 0.16);
-}
-
-.pe-bub.me {
-  border-color: var(--pri);
-  box-shadow: 0 0 16px var(--glow);
-  border-radius: 18px 18px 6px 18px;
-}
-
-.pe-bub.bd {
-  border-color: var(--bad);
-}
-
-.pe-bub.s {
-  font-size: 0.9rem;
-  padding: 8px 14px;
-}
-
-.pe-bub mark {
-  background: none;
-  color: var(--pri);
-  text-shadow: 0 0 14px var(--pri);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pe-pip,
-  .pe-aura,
-  .pe-mach,
-  .pe-w,
-  .pe-pop,
-  .pe-conf {
-    animation: none !important;
-  }
-}
-

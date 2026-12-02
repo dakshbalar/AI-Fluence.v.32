@@ -14,15 +14,13 @@ import {
 } from "lucide-react";
 import { CourseSection, CourseLevel, CourseTheme } from "../../data/coursesData";
 import { UnitBanner } from "./UnitBanner";
-import { AidenDailyGoalsSlide } from "./AidenDailyGoalsSlide";
-import {
-  loadStoredDailyActivity,
-  loadStoredStudentProfile,
-  loadStoredCommitment,
-} from "../../utils/engagementStore";
+import { loadStoredStudentProfile } from "../../utils/engagementStore";
 import { auth } from "../../firebase";
 import { activeTimeTracker } from "../../services/activeTimeTracker";
-import { fetchOrCreateStudentDailyQuests } from "../../services/dailyQuestService";
+import {
+  loadSyncedDailyQuests,
+  DAILY_QUESTS_UPDATED_EVENT,
+} from "../../services/dailyQuestService";
 
 interface FullLearningMapProps {
   courseId: string;
@@ -33,11 +31,11 @@ interface FullLearningMapProps {
   onSelectSection?: (sectionNumber: number) => void;
   onLaunchLesson: (levelId: number, courseId: string, track?: "theory" | "questions") => void;
   onOpenChestReward?: () => void;
+  onOpenQuests?: () => void;
   onClaimXp?: (amount: number) => void;
   onClaimDiamonds?: (amount: number) => void;
   onActivateUnlimitedLives?: (hours: number) => void;
   unitBanner?: React.ReactNode;
-  onClaimAirdrop?: (diamonds: number, xp: number, name: string) => void;
   onShowToast?: (msg: string) => void;
   onSelectCourse?: (courseId: string) => void;
   activeTrack?: "theory" | "questions";
@@ -53,6 +51,7 @@ export const FullLearningMap: React.FC<FullLearningMapProps> = ({
   onSelectSection,
   onLaunchLesson,
   onOpenChestReward,
+  onOpenQuests,
   onSelectCourse,
   onShowToast,
   activeTrack,
@@ -74,9 +73,6 @@ export const FullLearningMap: React.FC<FullLearningMapProps> = ({
 
   // Shaking level box state on locked tap
   const [shakingLevelId, setShakingLevelId] = useState<string | number | null>(null);
-
-  // Daily Tasks Drawer modal state
-  const [isDailyGoalsOpen, setIsDailyGoalsOpen] = useState<boolean>(false);
 
   // Chest claimed state tracking
   const [isChestClaimed, setIsChestClaimed] = useState<boolean>(false);
@@ -127,36 +123,49 @@ export const FullLearningMap: React.FC<FullLearningMapProps> = ({
 
   const isSectionCleared = completedLevelsCount >= totalLevelsCount;
 
-  // Daily tasks completion status (synced with dailyQuestService)
-  const [dailyTasksData, setDailyTasksData] = useState<{ done: number; total: number }>({ done: 0, total: 5 });
+  // Daily tasks completion & unclaimed-reward status (1:1 synced with QuestsPage Daily Tasks)
+  const [dailyTasksData, setDailyTasksData] = useState<{
+    done: number;
+    total: number;
+    hasUnclaimed: boolean;
+  }>({ done: 0, total: 5, hasUnclaimed: false });
 
   useEffect(() => {
     let isMounted = true;
-    const userId = auth.currentUser?.uid || loadStoredStudentProfile()?.userId || "guest_user";
-    const activeMins = activeTimeTracker.getActiveMinutes();
 
-    fetchOrCreateStudentDailyQuests(userId, courseId)
-      .then((doc) => {
-        if (!isMounted) return;
-        const quests = doc.quests || [];
-        const synced = quests.map((q) => {
-          if (q.category === "time" || q.id.includes("2")) {
-            return { ...q, p: Math.max(q.p || 0, Math.min(q.g, activeMins)) };
-          }
-          return q;
+    const refreshDailyTasks = () => {
+      const userId = auth.currentUser?.uid || loadStoredStudentProfile()?.userId || "guest_user";
+      const activeMins = activeTimeTracker.getActiveMinutes();
+
+      loadSyncedDailyQuests(userId, courseId, activeMins)
+        .then((summary) => {
+          if (!isMounted) return;
+          setDailyTasksData({
+            done: summary.doneCount,
+            total: summary.totalCount || 5,
+            hasUnclaimed: summary.hasUnclaimedReward,
+          });
+        })
+        .catch(() => {
+          if (!isMounted) return;
+          setDailyTasksData({ done: 0, total: 5, hasUnclaimed: false });
         });
-        const done = synced.filter((q) => q.p >= q.g).length;
-        setDailyTasksData({ done, total: synced.length || 5 });
-      })
-      .catch(() => {
-        if (!isMounted) return;
-        setDailyTasksData({ done: 0, total: 5 });
-      });
+    };
+
+    refreshDailyTasks();
+
+    const handleSyncEvent = () => refreshDailyTasks();
+    window.addEventListener(DAILY_QUESTS_UPDATED_EVENT, handleSyncEvent);
+    window.addEventListener("storage", handleSyncEvent);
+    const interval = setInterval(refreshDailyTasks, 30000);
 
     return () => {
       isMounted = false;
+      window.removeEventListener(DAILY_QUESTS_UPDATED_EVENT, handleSyncEvent);
+      window.removeEventListener("storage", handleSyncEvent);
+      clearInterval(interval);
     };
-  }, [courseId, isDailyGoalsOpen]);
+  }, [courseId]);
 
   const dailyTasksState = dailyTasksData;
 
@@ -517,28 +526,67 @@ export const FullLearningMap: React.FC<FullLearningMapProps> = ({
                   </div>
                 )}
 
-                {/* 96x96px 3D Level Box (.box) with Golden 3-Star Mastered Styling */}
+                {/* 96x96px 3D Level Box (.box) for Questions OR 3D Hardcover Book (.book-node) for Theory */}
                 <div className="relative">
-                  <button
-                    onClick={() => handleLevelClick(lvl)}
-                    className={`box ${isCur ? "cur" : isDone ? "done" : "lock"} ${
-                      isThreeStars ? "three-stars" : ""
-                    } ${isShaking ? "shake" : ""} ${
-                      highlightNodeId === lvl.id ? "ring-4 ring-white animate-bounce" : ""
-                    }`}
-                    aria-label={`Level ${i + 1}: ${lvl.title}`}
-                  >
-                    <span className="code">&lt;/&gt;</span>
+                  {activeTab === "t" ? (
+                    <button
+                      onClick={() => handleLevelClick(lvl)}
+                      className={`book-node ${isCur ? "cur" : isDone ? "done" : "lock"} ${
+                        isThreeStars ? "three-stars" : ""
+                      } ${isShaking ? "shake" : ""} ${
+                        highlightNodeId === lvl.id ? "ring-4 ring-white animate-bounce" : ""
+                      }`}
+                      aria-label={`Theory Book ${i + 1}: ${lvl.title}`}
+                    >
+                      <span className="book-spine" aria-hidden="true" />
+                      <span className="book-cover-frame" aria-hidden="true" />
+                      <span className="book-pages" aria-hidden="true" />
+                      <span className="book-ribbon" aria-hidden="true" />
 
-                    {isLock ? (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="4" y="11" width="16" height="10" rx="3"/>
-                        <path d="M8 11V8a4 4 0 018 0v3"/>
-                      </svg>
-                    ) : (
-                      <span className="num">{i + 1}</span>
-                    )}
-                  </button>
+                      <span className="book-tag">
+                        <BookOpen className="w-2.5 h-2.5 stroke-[2.5]" />
+                        <span>BOOK</span>
+                      </span>
+
+                      {isLock ? (
+                        <svg
+                          className="book-lock-icon"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <rect x="4" y="11" width="16" height="10" rx="3" />
+                          <path d="M8 11V8a4 4 0 018 0v3" />
+                        </svg>
+                      ) : (
+                        <span className="book-num">{i + 1}</span>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleLevelClick(lvl)}
+                      className={`box ${isCur ? "cur" : isDone ? "done" : "lock"} ${
+                        isThreeStars ? "three-stars" : ""
+                      } ${isShaking ? "shake" : ""} ${
+                        highlightNodeId === lvl.id ? "ring-4 ring-white animate-bounce" : ""
+                      }`}
+                      aria-label={`Level ${i + 1}: ${lvl.title}`}
+                    >
+                      <span className="code">&lt;/&gt;</span>
+
+                      {isLock ? (
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="4" y="11" width="16" height="10" rx="3"/>
+                          <path d="M8 11V8a4 4 0 018 0v3"/>
+                        </svg>
+                      ) : (
+                        <span className="num">{i + 1}</span>
+                      )}
+                    </button>
+                  )}
 
                   {/* 3-Star Trophy Sparkle Badge */}
                   {isThreeStars && (
@@ -684,22 +732,25 @@ export const FullLearningMap: React.FC<FullLearningMapProps> = ({
       )}
 
       {/* =========================================================================
-          6. FLOATING TASKS FAB (.fab) - LEFT-TO-RIGHT PROGRESS FILL CONTAINER
+          6. FLOATING TASKS FAB (.fab) - NAVIGATES DIRECTLY TO QUESTS PAGE
           ========================================================================= */}
       {(() => {
-        const dailyFillPct = Math.min(
-          100,
-          Math.round(((dailyTasksState.done || 0) / Math.max(dailyTasksState.total || 3, 1)) * 100)
-        );
+        const totalTasks = Math.max(dailyTasksState.total || 5, 1);
+        const doneTasks = Math.min(dailyTasksState.done || 0, totalTasks);
+        const dailyFillPct = Math.min(100, Math.round((doneTasks / totalTasks) * 100));
+        const hasUnclaimed = dailyTasksState.hasUnclaimed;
+        const allDone = totalTasks > 0 && doneTasks >= totalTasks;
 
         return (
           <button
-            onClick={() => setIsDailyGoalsOpen(true)}
+            onClick={() => onOpenQuests?.()}
             className={`fab relative overflow-hidden transition-all duration-700 ${
+              hasUnclaimed ? "has-claim" : ""
+            } ${
               isIdleSpotlightActive ? "opacity-25 pointer-events-none filter brightness-50" : "opacity-100"
             }`}
             id="fab"
-            title="Open Daily Tasks"
+            title={hasUnclaimed ? "Task completed! Tap to claim reward in Quests" : "Open Daily Quests"}
           >
             {/* Progress Fill Layer (Left to Right filling) */}
             <div
@@ -715,9 +766,9 @@ export const FullLearningMap: React.FC<FullLearningMapProps> = ({
               />
             )}
 
-            {/* 100% Complete Celebration Shimmer */}
-            {dailyFillPct === 100 && (
-              <div className="absolute inset-0 bg-gradient-to-r from-amber-400/20 via-yellow-200/40 to-amber-400/20 animate-pulse pointer-events-none" />
+            {/* Blinking / Celebration Shimmer when reward is unclaimed or all tasks are done */}
+            {(hasUnclaimed || allDone) && (
+              <div className="absolute inset-0 bg-gradient-to-r from-amber-400/25 via-yellow-200/40 to-amber-400/25 animate-pulse pointer-events-none" />
             )}
 
             {/* Foreground Content */}
@@ -730,10 +781,10 @@ export const FullLearningMap: React.FC<FullLearningMapProps> = ({
                   <circle cx="15" cy="17" r="1.6" fill="#E6392B" />
                   <path d="M15 17L27 5" stroke="#4FA3FF" strokeWidth="2.4" strokeLinecap="round" />
                 </svg>
-                {dailyFillPct === 100 && (
-                  <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80"></span>
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400"></span>
+                {hasUnclaimed && (
+                  <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-90"></span>
+                    <span className="relative inline-flex rounded-full h-3 w-3 bg-amber-400 border border-white"></span>
                   </span>
                 )}
               </div>
@@ -741,14 +792,20 @@ export const FullLearningMap: React.FC<FullLearningMapProps> = ({
               <div>
                 <div className="flex items-center gap-1.5">
                   <small className="text-[0.62rem] font-bold tracking-[0.14em] uppercase text-white/75">TASKS</small>
-                  {dailyFillPct > 0 && (
-                    <span className="text-[9px] font-mono font-bold text-white/90 bg-black/40 px-1 py-0.2 rounded">
-                      {dailyFillPct}%
+                  {hasUnclaimed ? (
+                    <span className="text-[9px] font-mono font-black text-slate-950 bg-amber-300 px-1.5 py-0.2 rounded animate-pulse">
+                      CLAIM
                     </span>
+                  ) : (
+                    dailyFillPct > 0 && (
+                      <span className="text-[9px] font-mono font-bold text-white/90 bg-black/40 px-1 py-0.2 rounded">
+                        {dailyFillPct}%
+                      </span>
+                    )
                   )}
                 </div>
                 <b id="tk" className="block text-sm font-black tracking-wide text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
-                  {dailyFillPct === 100 ? "3/3 DONE! 🎉" : `${dailyTasksState.done}/${dailyTasksState.total} DONE`}
+                  {allDone ? `${doneTasks}/${totalTasks} DONE!` : `${doneTasks}/${totalTasks} DONE`}
                 </b>
               </div>
             </div>
@@ -805,46 +862,6 @@ export const FullLearningMap: React.FC<FullLearningMapProps> = ({
         </div>
       )}
 
-      {/* =========================================================================
-          8. DAILY TASKS DRAWER MODAL
-          ========================================================================= */}
-      <AidenDailyGoalsSlide
-        isOpen={isDailyGoalsOpen}
-        onClose={() => setIsDailyGoalsOpen(false)}
-        courseId={courseId}
-        onLaunchLesson={() => {
-          setIsDailyGoalsOpen(false);
-          if (levelsList.length > 0) {
-            onLaunchLesson(
-              typeof levelsList[0].id === "number"
-                ? levelsList[0].id
-                : parseInt(String(levelsList[0].id), 10) || 1,
-              courseId,
-              activeTab === "t" ? "theory" : "questions"
-            );
-          }
-        }}
-        onLaunchQuiz={() => {
-          setIsDailyGoalsOpen(false);
-          if (levelsList.length > 0) {
-            onLaunchLesson(
-              typeof levelsList[0].id === "number"
-                ? levelsList[0].id
-                : parseInt(String(levelsList[0].id), 10) || 1,
-              courseId,
-              "questions"
-            );
-          }
-        }}
-        onLaunchFlashcards={() => {
-          setIsDailyGoalsOpen(false);
-          onShowToast?.("⚡ Launching Practice Flashcards!");
-        }}
-        onShareStreak={() => {
-          setIsDailyGoalsOpen(false);
-          onShowToast?.("🔥 Streak shared to class feed!");
-        }}
-      />
     </div>
   );
 };

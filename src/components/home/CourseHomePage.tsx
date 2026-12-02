@@ -15,6 +15,16 @@ import { MoreSettingsPage } from "./MoreSettingsPage";
 import { DesktopLearningSidebar } from "./DesktopLearningSidebar";
 import { activeTimeTracker } from "../../services/activeTimeTracker";
 import { fetchOrCreateUserLives, grantDirectLives, UserLivesState } from "../../services/livesService";
+import { loadSyncedDailyQuests, DAILY_QUESTS_UPDATED_EVENT } from "../../services/dailyQuestService";
+import {
+  useDailyLoginAndStreak,
+  addStreakShields,
+  recordLearningDayCompleted,
+  resolveActiveUid,
+} from "../../services/dailyLoginAndStreakService";
+import { useAuth } from "../../context/AuthContext";
+import { auth } from "../../firebase";
+import { loadStoredStudentProfile } from "../../utils/engagementStore";
 import { LevelLaunchBoxModal } from "./LevelLaunchBoxModal";
 import {
   COURSES_CATALOG,
@@ -190,15 +200,56 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
     };
   }, []);
 
+  // Synced Daily Tasks count (shared with FullLearningMap FAB and QuestsPage)
+  const [dailyTasksSummary, setDailyTasksSummary] = useState<{ done: number; total: number }>({
+    done: 0,
+    total: 5,
+  });
+
+  useEffect(() => {
+    let isMounted = true;
+    const refreshDailySummary = () => {
+      const uid = auth.currentUser?.uid || loadStoredStudentProfile()?.userId || "guest_user";
+      loadSyncedDailyQuests(uid, selectedCourseId, activeTimeTracker.getActiveMinutes())
+        .then((res) => {
+          if (isMounted) {
+            setDailyTasksSummary({ done: res.doneCount, total: res.totalCount || 5 });
+          }
+        })
+        .catch(() => {});
+    };
+    refreshDailySummary();
+    window.addEventListener(DAILY_QUESTS_UPDATED_EVENT, refreshDailySummary);
+    window.addEventListener("storage", refreshDailySummary);
+    return () => {
+      isMounted = false;
+      window.removeEventListener(DAILY_QUESTS_UPDATED_EVENT, refreshDailySummary);
+      window.removeEventListener("storage", refreshDailySummary);
+    };
+  }, [selectedCourseId, activeNavTab]);
+
+  const { user } = useAuth();
+  const activeUid = resolveActiveUid(user?.uid);
+  const {
+    streakState,
+    loginBonusClaimedToday,
+  } = useDailyLoginAndStreak(activeUid);
+
   // Gamification user values (Streak, Diamonds, Energy/Plays)
-  const streakCount = gamificationState?.currentStreak ?? 0;
+  const streakCount = Math.max(
+    streakState.learningStreak || 0,
+    streakState.dailyLoginStreak || 0,
+    gamificationState?.currentStreak ?? 0
+  );
   const diamonds = gamificationState?.diamonds ?? 0;
   const plays = userLivesState.currentLives;
 
   // Active toast message
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Daily Spin Wheel Modal state (triggered from top status bar)
+  // Streaks & Daily Rewards + Spin Wheel Modal state
+  const [isStreaksModalOpen, setIsStreaksModalOpen] = useState<boolean>(false);
+  const [streaksModalTab, setStreaksModalTab] = useState<1 | 2>(1);
   const [isSpinWheelOpen, setIsSpinWheelOpen] = useState<boolean>(false);
 
   // Mobile Device Frame view toggle
@@ -460,7 +511,7 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
     if (activeNavTab === "store") return "blue";
     if (activeNavTab === "quests") return "magenta";
     if (activeNavTab === "avatar") return "black";
-    if (activeNavTab === "more") return "purple";
+    if (activeNavTab === "more") return "black";
 
     if (activeNavTab === "leaderboard") {
       if (leaderboardSubTab === "clan") {
@@ -691,6 +742,7 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
 
     handleAddDiamonds(diamondsEarned);
     handleAddTrophies(trophiesEarned);
+    recordLearningDayCompleted(activeUid);
 
     setIs153QuizModalOpen(false);
     setActive153Decks(null);
@@ -753,6 +805,7 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
     if (trophies) {
       handleAddTrophies(trophies);
     }
+    recordLearningDayCompleted(activeUid);
     showToast(
       `🎉 Quest Reward Claimed! +${xp} XP${trophies ? `, +${trophies} 🏆 Trophies` : ""} & +${diamondReward} 💎 Diamonds!${
         bonus ? ` (${bonus})` : ""
@@ -955,6 +1008,7 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
             xpCount={gamificationState?.xp ?? 0}
             themeColor={activePageTheme}
             isStoreActive={false}
+            hasUnclaimedLoginBonus={!loginBonusClaimedToday}
             isCourseDropdownOpen={isCourseDropdownOpen}
             activeNavTab={activeNavTab}
             onSelectNavTab={(tab) => {
@@ -964,7 +1018,10 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
               setActiveNavTab(tab);
             }}
             onToggleCourseDropdown={() => setIsCourseDropdownOpen((prev) => !prev)}
-            onOpenStreak={() => showToast(`🔥 Daily Streak: ${streakCount} Day. Keep it going!`)}
+            onOpenStreak={() => {
+              setStreaksModalTab(1);
+              setIsStreaksModalOpen(true);
+            }}
             onOpenTrophies={() => {
               setActiveNavTab("leaderboard");
               setLeaderboardSubTab("leaderboard");
@@ -981,7 +1038,10 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
             }
             onOpenDiamonds={() => showToast(`💎 Diamonds: ${diamonds} available for rewards.`)}
             onOpenXp={() => showToast(`⚡ Total XP: ${gamificationState?.xp ?? 0}`)}
-            onOpenSpinWheel={() => setIsSpinWheelOpen(true)}
+            onOpenSpinWheel={() => {
+              setStreaksModalTab(2);
+              setIsSpinWheelOpen(true);
+            }}
             courses={dropdownCoursesList}
             selectedCourseId={selectedCourseId}
             onSelectCourse={handleSelectCourse}
@@ -1027,6 +1087,7 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
                 onSelectSection={(num) => setActiveSectionNumber(num)}
                 onLaunchLesson={handleLaunchLesson}
                 onOpenChestReward={handleOpenChest}
+                onOpenQuests={() => setActiveNavTab("quests")}
                 onClaimXp={(amount) => {
                   addStoreXp?.(amount);
                   showToast(`⚡ Gained +${amount} XP! Level progression boosted!`);
@@ -1037,11 +1098,6 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
                 }}
                 onActivateUnlimitedLives={(hours) => {
                   showToast(`🛡️ Activated Unlimited Lives for ${hours} Hour${hours > 1 ? "s" : ""}!`);
-                }}
-                onClaimAirdrop={(dia, xp, name) => {
-                  handleAddDiamonds(dia);
-                  addStoreXp?.(xp);
-                  showToast(`🎁 ${name} Claimed! +${dia} 💎 & +${xp} XP!`);
                 }}
                 onShowToast={showToast}
                 onSelectCourse={handleSelectCourse}
@@ -1108,8 +1164,10 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
                 diamonds={diamonds}
                 plays={plays}
                 userLivesState={userLivesState}
-                dailyTasksDone={2}
-                dailyTasksTotal={3}
+                dailyTasksDone={dailyTasksSummary.done}
+                dailyTasksTotal={dailyTasksSummary.total}
+                streakShields={streakState.streakShields}
+                hasUnclaimedLoginBonus={!loginBonusClaimedToday}
                 themeColor={currentCourse.theme}
                 onOpenQuests={() => {
                   setActiveNavTab("quests");
@@ -1123,6 +1181,10 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
                 onOpenStore={() => {
                   setActiveNavTab("store");
                   showToast("💎 Opening Scholar Store & Vault!");
+                }}
+                onOpenStreaks={() => {
+                  setStreaksModalTab(1);
+                  setIsStreaksModalOpen(true);
                 }}
                 onOpenChestReward={() => handleOpenChest()}
               />
@@ -1246,7 +1308,7 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
               diamonds={diamonds}
               lives={plays}
               xp={gamificationState?.xp ?? 0}
-              shield={streakCount}
+              shield={streakState.streakShields}
               onSpendDiamonds={handleSpendDiamonds}
               onAddDiamonds={handleAddDiamonds}
               onAddXP={(amount) => {
@@ -1254,6 +1316,10 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
                 showToast(`⚡ Added +${amount} XP to your course rank!`);
               }}
               onAddLife={handleAddLife}
+              onAddShield={(amount) => {
+                addStreakShields(activeUid, amount);
+                showToast(`🛡️ Added +${amount} Streak Shield!`);
+              }}
               onActivateUnlimitedLives={(hours) => {
                 showToast(`🛡️ Activated Unlimited Lives for ${hours} Hour${hours > 1 ? "s" : ""}!`);
               }}
@@ -1281,9 +1347,10 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
         )}
 
         {activeNavTab === "more" && (
-          <div className="w-full max-w-full md:max-w-2xl lg:max-w-3xl mx-auto px-2 sm:px-4 py-2">
+          <div className="w-full max-w-full md:max-w-3xl lg:max-w-4xl mx-auto px-2 sm:px-4 pt-0.5 pb-2">
             <MoreSettingsPage
               themeColor={activePageTheme}
+              onSelectCourse={handleSelectCourse}
               onDone={() => setActiveNavTab(previousNavTab || "home")}
               onResetProgress={onBackToApp}
             />
@@ -1314,6 +1381,7 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
               setActiveDuolingoLesson(targetLesson);
             }}
             onComplete={(xpEarned) => {
+              recordLearningDayCompleted(activeUid);
               showToast(`📖 Theory Concept Mastered! +${xpEarned} XP`);
             }}
           />
@@ -1329,6 +1397,7 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
             onComplete={(xpEarned, diamondsEarned, trophiesEarned) => {
               handleAddDiamonds(diamondsEarned);
               handleAddTrophies(trophiesEarned || 25);
+              recordLearningDayCompleted(activeUid);
               showToast(
                 `🎉 Lesson Mastered! +${xpEarned} XP, +${diamondsEarned} 💎 & +${trophiesEarned || 25} 🏆`
               );
@@ -1404,10 +1473,11 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
         {/* Onboarding Intro Modal */}
         {profile && !profile.onboardingCompleted && (
           <UserIntroModal
-            onComplete={() => {
-              // Mark completed, close modal, and switch to avatar editor tab automatically!
+            onComplete={(next) => {
               updateProfile({ onboardingCompleted: true });
-              setActiveNavTab("avatar");
+              setSelectedCourseId(getStoredCourseId());
+              setEnrolledCourseIds(getStoredEnrolledCourseIds());
+              setActiveNavTab(next === "avatar" ? "avatar" : "home");
             }}
           />
         )}
@@ -1434,11 +1504,23 @@ export const CourseHomePage: React.FC<CourseHomePageProps> = ({
         />
 
         {/* 10 Game Engagement Features Suite */}
-        <InteractiveEngagementSuite 
-          onShowToast={showToast} 
-          userName={profile?.username || "Scholar"} 
+        <InteractiveEngagementSuite
+          uid={activeUid}
+          onShowToast={showToast}
+          userName={profile?.username || "Scholar"}
+          livesCount={plays}
+          currentCourseName={currentCourse.name}
+          nextLevelTitle={
+            activeSection?.levels?.find((l) => l.status === "current")?.title ||
+            activeSection?.unitTitle ||
+            "Continue Learning"
+          }
+          isStreaksModalOpen={isStreaksModalOpen}
+          streaksInitialTab={streaksModalTab}
+          onCloseStreaksModal={() => setIsStreaksModalOpen(false)}
           isSpinWheelOpen={isSpinWheelOpen}
           onCloseSpinWheel={() => setIsSpinWheelOpen(false)}
+          onResumeCourse={() => setActiveNavTab("home")}
         />
 
       </div>
