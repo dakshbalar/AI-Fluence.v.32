@@ -17,18 +17,21 @@ export const db = initializeFirestore(
 );
 
 // Validate Connection to Firestore on startup without throwing unhandled error if backend is unavailable/offline
-async function testConnection() {
+export async function testConnection(): Promise<boolean> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     console.log('Firebase connection test completed successfully.');
+    return true;
   } catch (error: any) {
     if (error?.code === 'unavailable' || error?.message?.includes('offline') || error?.message?.includes('unavailable')) {
       console.warn("Firebase client initialized in offline fallback mode.");
     } else {
       console.log('Firebase initial connection check finished.');
     }
+    return false;
   }
 }
 
-testConnection();
+testConnection().catch(() => {});
 
+export default app;

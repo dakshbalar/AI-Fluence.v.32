@@ -370,6 +370,10 @@ export const GenAITheorySlideReaderModal: React.FC<
   GenAITheorySlideReaderModalProps
 > = ({ lesson, onClose, onStartQuestions, onComplete }) => {
   const { completeLevelState } = useGamification();
+  const completeLevelStateRef = useRef(completeLevelState);
+  completeLevelStateRef.current = completeLevelState;
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   // Identify Prompt Engineering interactive levels (1..40, lesson.id 701..740)
   const peLevelNum =
@@ -413,16 +417,6 @@ export const GenAITheorySlideReaderModal: React.FC<
   );
   const audioCtxRef = useRef<AudioContext | null>(null);
   const hasAwardedRef = useRef(false);
-  const completeLevelStateRef = useRef(completeLevelState);
-  completeLevelStateRef.current = completeLevelState;
-  const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
-  const lessonRef = useRef(lesson);
-  lessonRef.current = lesson;
-
-  useEffect(() => {
-    hasAwardedRef.current = false;
-  }, [lesson.id]);
 
   const playDing = useCallback(() => {
     try {
@@ -458,7 +452,6 @@ export const GenAITheorySlideReaderModal: React.FC<
     hasAwardedRef.current = true;
 
     try {
-      const activeLesson = lessonRef.current;
       const globalIdx = peLevelNum;
       const sectionNum = Math.ceil(globalIdx / 5);
       const starNum = ((globalIdx - 1) % 5) + 1;
@@ -470,32 +463,34 @@ export const GenAITheorySlideReaderModal: React.FC<
 
       recordFlashcardReview(1, "generative_ai").catch(() => {});
 
-      const doComplete = completeLevelStateRef.current;
-      doComplete(peLevelId, [true, true, true], 60, nextPeLevelId, {
+      const completeFn = completeLevelStateRef.current;
+      completeFn(peLevelId, [true, true, true], 60, nextPeLevelId, {
         courseId: "generative_ai",
         courseName: "Generative AI",
         sectionNumber: sectionNum,
-        sectionTitle: activeLesson.moduleName || `Section ${sectionNum}`,
+        sectionTitle: lesson.moduleName || `Section ${sectionNum}`,
         levelNumber: starNum,
-        levelTitle: activeLesson.title,
+        levelTitle: lesson.title,
         trophiesGained: 25,
         diamondsGained: 5,
       });
 
-      doComplete(String(globalIdx), [true, true, true], 0);
-      doComplete(String(activeLesson.id), [true, true, true], 0);
-      doComplete(`generative_ai_s${sectionNum}_l${starNum}`, [true, true, true], 0);
+      completeFn(String(globalIdx), [true, true, true], 0);
+      completeFn(String(lesson.id), [true, true, true], 0);
+      completeFn(
+        `generative_ai_s${sectionNum}_l${starNum}`,
+        [true, true, true],
+        0
+      );
 
       onCompleteRef.current?.(60);
     } catch (err) {
       console.error("Failed to record PE theory level completion:", err);
     }
-  }, [peLevelNum]);
+  }, [lesson.id, lesson.moduleName, lesson.title, peLevelNum]);
 
   const awardCompletionRef = useRef(awardPromptEngineeringCompletion);
   awardCompletionRef.current = awardPromptEngineeringCompletion;
-  const playDingRef = useRef(playDing);
-  playDingRef.current = playDing;
 
   useEffect(() => {
     if (!isPromptEngInteractive) return;
@@ -1404,7 +1399,7 @@ export const GenAITheorySlideReaderModal: React.FC<
             : await runStandardLevelScene(peLevelNum, i);
         if (!finished || runIdRef.current !== myRun) return;
 
-        playDingRef.current();
+        playDing();
         const afterPause = await wait(1400);
         if (!afterPause || runIdRef.current !== myRun) return;
 
@@ -1440,6 +1435,7 @@ export const GenAITheorySlideReaderModal: React.FC<
     peLevelNum,
     totalScenes,
     replayNonce,
+    playDing,
   ]);
 
   const handleStageTapSkip = (e: React.MouseEvent<HTMLDivElement>) => {

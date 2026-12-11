@@ -22,9 +22,16 @@ interface PixelChestOpeningModalProps {
   onClaimRewards?: (rewards: ChestRewardsData) => void;
 }
 
+const DEFAULT_CHEST_REWARDS: ChestRewardsData = {
+  xp: 50,
+  diamonds: 20,
+  trophies: 25,
+  bonusTitle: "Mystery Chest Loot",
+};
+
 export const PixelChestOpeningModal: React.FC<PixelChestOpeningModalProps> = ({
   isOpen,
-  rewards = { xp: 50, diamonds: 20, trophies: 25, bonusTitle: "Mystery Chest Loot" },
+  rewards = DEFAULT_CHEST_REWARDS,
   tier: propTier,
   onClose,
   onCollect,
@@ -104,7 +111,7 @@ export const PixelChestOpeningModal: React.FC<PixelChestOpeningModalProps> = ({
       clearTimeout(t6);
       clearTimeout(t7);
     };
-  }, [isOpen, rewards]);
+  }, [isOpen, rewards.xp, rewards.diamonds, rewards.trophies]);
 
   // Chest tier styling, particle palette and ambient glow logic
   const tierConfig = React.useMemo(() => {

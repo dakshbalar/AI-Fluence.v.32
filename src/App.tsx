@@ -270,6 +270,7 @@ export default function App() {
       if (firebaseUser) {
         setUser(firebaseUser);
         try {
+          await firebaseUser.getIdToken(true).catch(() => {});
           const userDoc = await getDoc(doc(db, 'users', firebaseUser.uid));
           if (userDoc.exists()) {
             const data = userDoc.data();

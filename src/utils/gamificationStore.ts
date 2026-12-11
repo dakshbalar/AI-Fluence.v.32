@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { doc, getDoc, setDoc, onSnapshot, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "../lib/firebase";
 import { getOrGenerateUniqueUserCode } from "../services/userCodeService";
@@ -242,12 +242,18 @@ async function syncToFirebase(updatedFields: Partial<GamificationState>) {
 
 export function useGamification() {
   const [state, setState] = useState<GamificationState>(loadGamificationState);
+  const stateRef = useRef<GamificationState>(state);
+  stateRef.current = state;
 
   // Subscribe to Firebase user doc in real time
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
 
     const authUnsub = auth.onAuthStateChanged((user) => {
+      if (unsubscribe) {
+        unsubscribe();
+        unsubscribe = undefined;
+      }
       if (user) {
         const docRef = doc(db, "users", user.uid);
         unsubscribe = onSnapshot(
@@ -263,29 +269,13 @@ export function useGamification() {
               const fbPlays = typeof data.plays === "number" ? data.plays : 5;
               const fbMaxPlays = typeof data.maxPlays === "number" ? data.maxPlays : 5;
               let fbStreak = typeof data.streak === "number" ? data.streak : 0;
-              const fbCurrentStreak = typeof data.currentStreak === "number" ? data.currentStreak : 0;
-              const fbLoginStreak = typeof data.dailyLoginStreak === "number" ? data.dailyLoginStreak : 0;
+              const fbLongest = typeof data.longestStreak === "number" ? data.longestStreak : fbStreak;
               const lastDate = data.lastActivityDate || "";
-              const lastLoginClaim = data.lastLoginBonusClaimDate || "";
-              const lastStreakDone = data.lastStreakDate || "";
 
-              const activeRecent =
-                lastDate === today ||
-                lastDate === yesterday ||
-                lastLoginClaim === today ||
-                lastLoginClaim === yesterday ||
-                lastStreakDone === today ||
-                lastStreakDone === yesterday;
-
-              if (activeRecent) {
-                fbStreak = Math.max(fbStreak, fbCurrentStreak, fbLoginStreak);
-              } else if (lastDate && lastDate !== today && lastDate !== yesterday) {
+              // Check streak continuity
+              if (lastDate && lastDate !== today && lastDate !== yesterday) {
                 fbStreak = 0;
               }
-              const fbLongest = Math.max(
-                typeof data.longestStreak === "number" ? data.longestStreak : fbStreak,
-                fbStreak
-              );
 
               // Normalizing completedLevels map
               let completedLevelsMap: Record<string, boolean> = {};
@@ -322,7 +312,9 @@ export function useGamification() {
                 activityHistory: data.activityHistory || {}
               };
 
-              setState(newState);
+              setState((prev) =>
+                JSON.stringify(prev) === JSON.stringify(newState) ? prev : newState
+              );
               try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(newState));
                 localStorage.setItem("pq_xp", newState.xp.toString());
@@ -334,13 +326,19 @@ export function useGamification() {
           }
         );
       } else {
-        setState(loadGamificationState());
+        const local = loadGamificationState();
+        setState((prev) =>
+          JSON.stringify(prev) === JSON.stringify(local) ? prev : local
+        );
       }
     });
 
     const handleUpdate = () => {
       if (!auth.currentUser) {
-        setState(loadGamificationState());
+        const local = loadGamificationState();
+        setState((prev) =>
+          JSON.stringify(prev) === JSON.stringify(local) ? prev : local
+        );
       }
     };
 
@@ -355,9 +353,12 @@ export function useGamification() {
     };
   }, []);
 
-  const updateState = (updater: (prev: GamificationState) => GamificationState) => {
+  const updateState = useCallback((updater: (prev: GamificationState) => GamificationState) => {
     setState((prev) => {
       const next = updater(prev);
+      if (next === prev) {
+        return prev;
+      }
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
         localStorage.setItem("pq_xp", next.xp.toString());
@@ -368,10 +369,10 @@ export function useGamification() {
       }, 0);
       return next;
     });
-  };
+  }, []);
 
   // Add XP central function
-  const addXp = (amount: number, reason: string = "activity") => {
+  const addXp = useCallback((amount: number, reason: string = "activity") => {
     const today = getTodayStr();
     const yesterday = getYesterdayStr();
 
@@ -415,10 +416,10 @@ export function useGamification() {
         }
       };
     });
-  };
+  }, [updateState]);
 
   // Add Diamonds
-  const addDiamonds = (amount: number) => {
+  const addDiamonds = useCallback((amount: number) => {
     updateState((prev) => {
       const newDiamonds = prev.diamonds + amount;
       const newAchievements = [...prev.achievements];
@@ -431,11 +432,11 @@ export function useGamification() {
         achievements: newAchievements
       };
     });
-  };
+  }, [updateState]);
 
   // Consume 1 Play (returns true if successful, false if 0 plays)
-  const consumePlay = (): boolean => {
-    if (state.plays <= 0) return false;
+  const consumePlay = useCallback((): boolean => {
+    if (stateRef.current.plays <= 0) return false;
 
     updateState((prev) => {
       if (prev.plays <= 0) return prev;
@@ -445,11 +446,11 @@ export function useGamification() {
       };
     });
     return true;
-  };
+  }, [updateState]);
 
   // Refill Plays using Diamonds (default 20 diamonds)
-  const refillPlays = (costDiamonds: number = 20): boolean => {
-    if (state.diamonds < costDiamonds && costDiamonds > 0) return false;
+  const refillPlays = useCallback((costDiamonds: number = 20): boolean => {
+    if (stateRef.current.diamonds < costDiamonds && costDiamonds > 0) return false;
 
     updateState((prev) => {
       if (prev.diamonds < costDiamonds && costDiamonds > 0) return prev;
@@ -460,11 +461,11 @@ export function useGamification() {
       };
     });
     return true;
-  };
+  }, [updateState]);
 
   // Complete level with atomic check:
   // ONLY award completion Diamonds if level was NOT previously completed!
-  const completeLevelState = (
+  const completeLevelState = useCallback((
     levelId: string,
     stars: [boolean, boolean, boolean] | number,
     xpReward: number = 50,
@@ -585,8 +586,6 @@ export function useGamification() {
         } else {
           newStreak = 1;
         }
-      } else if (newStreak <= 0) {
-        newStreak = 1;
       }
       const newLongestStreak = Math.max(newStreak, prev.longestStreak);
 
@@ -646,10 +645,10 @@ export function useGamification() {
         }
       };
     });
-  };
+  }, [updateState]);
 
   // Manual history recorder helper
-  const recordLevelPlayHistory = (item: Omit<LevelPlayHistoryItem, "id" | "playedAt" | "timestamp">) => {
+  const recordLevelPlayHistory = useCallback((item: Omit<LevelPlayHistoryItem, "id" | "playedAt" | "timestamp">) => {
     updateState((prev) => {
       const newHistoryItem: LevelPlayHistoryItem = {
         ...item,
@@ -662,18 +661,18 @@ export function useGamification() {
         levelHistory: [newHistoryItem, ...(prev.levelHistory || [])].slice(0, 50)
       };
     });
-  };
+  }, [updateState]);
 
   // Clear level history
-  const clearLevelPlayHistory = () => {
+  const clearLevelPlayHistory = useCallback(() => {
     updateState((prev) => ({
       ...prev,
       levelHistory: []
     }));
-  };
+  }, [updateState]);
 
   // Claim Daily Goal Reward
-  const claimDailyGoalReward = () => {
+  const claimDailyGoalReward = useCallback(() => {
     updateState((prev) => {
       if (prev.dailyGoalClaimed) return prev;
       return {
@@ -683,11 +682,11 @@ export function useGamification() {
         diamonds: prev.diamonds + 10
       };
     });
-  };
+  }, [updateState]);
 
   // Claim Daily Streak Reward
-  const claimDailyStreakReward = (dateStr: string = getTodayStr()): boolean => {
-    if (state.claimedRewards[dateStr]) return false; // Already claimed
+  const claimDailyStreakReward = useCallback((dateStr: string = getTodayStr()): boolean => {
+    if (stateRef.current.claimedRewards[dateStr]) return false; // Already claimed
 
     updateState((prev) => {
       if (prev.claimedRewards[dateStr]) return prev;
@@ -702,18 +701,18 @@ export function useGamification() {
       };
     });
     return true;
-  };
+  }, [updateState]);
 
   // Add Trophies
-  const addTrophies = (amount: number) => {
+  const addTrophies = useCallback((amount: number) => {
     updateState((prev) => ({
       ...prev,
       trophies: Math.max(0, prev.trophies + amount)
     }));
-  };
+  }, [updateState]);
 
   // Add Friend with friend code
-  const addFriend = (code: string, name?: string) => {
+  const addFriend = useCallback((code: string, name?: string) => {
     if (!code) return;
     const cleanCode = (code || "").trim().toUpperCase();
     if (!cleanCode) return;
@@ -735,10 +734,10 @@ export function useGamification() {
         friends: [newFriend, ...prev.friends]
       };
     });
-  };
+  }, [updateState]);
 
   // Enroll Course with Experience & Goals Survey
-  const enrollCourse = (courseId: string, survey: Omit<CourseEnrollmentSurvey, "courseId" | "enrolledAt">) => {
+  const enrollCourse = useCallback((courseId: string, survey: Omit<CourseEnrollmentSurvey, "courseId" | "enrolledAt">) => {
     if (auth.currentUser) {
       saveCourseEnrollment(auth.currentUser.uid, courseId, survey).catch((err) => {
         console.warn("Error saving course enrollment in Firestore:", err);
@@ -756,10 +755,10 @@ export function useGamification() {
         }
       }
     }));
-  };
+  }, [updateState]);
 
   // Add Item to Inventory
-  const addInventoryItem = (item: InventoryItem) => {
+  const addInventoryItem = useCallback((item: InventoryItem) => {
     updateState((prev) => {
       const existingIdx = prev.inventory.findIndex((i) => i.id === item.id);
       if (existingIdx >= 0) {
@@ -772,18 +771,18 @@ export function useGamification() {
       }
       return { ...prev, inventory: [...prev.inventory, item] };
     });
-  };
+  }, [updateState]);
 
   // Unlock Badge
-  const unlockBadge = (badge: BadgeItem) => {
+  const unlockBadge = useCallback((badge: BadgeItem) => {
     updateState((prev) => {
       if (prev.badges.some((b) => b.id === badge.id)) return prev;
       return { ...prev, badges: [badge, ...prev.badges] };
     });
-  };
+  }, [updateState]);
 
   // Set Clan
-  const setClan = (clan?: {
+  const setClan = useCallback((clan?: {
     clanId: string;
     clanName: string;
     clanTag: string;
@@ -809,7 +808,7 @@ export function useGamification() {
         clan
       };
     });
-  };
+  }, [updateState]);
 
   return {
     state,

@@ -129,10 +129,9 @@ class ActiveTimeTracker {
   }
 
   private async loadTodayActivity() {
-    if (!this.currentUserId) return;
+    if (!this.currentUserId || this.currentUserId === "guest_user" || !auth.currentUser) return;
     const today = getTodayStr();
     const docId = `${this.currentUserId}_${today}`;
-    const path = `daily_activity/${docId}`;
 
     try {
       const docRef = doc(db, "daily_activity", docId);
@@ -151,10 +150,9 @@ class ActiveTimeTracker {
   }
 
   private async syncToFirestore() {
-    if (!this.currentUserId) return;
+    if (!this.currentUserId || this.currentUserId === "guest_user" || !auth.currentUser) return;
     const today = getTodayStr();
     const docId = `${this.currentUserId}_${today}`;
-    const path = `daily_activity/${docId}`;
     const isCompleted = this.activeSeconds >= this.requiredSeconds;
 
     try {

@@ -118,10 +118,24 @@ export const InteractiveEngagementSuite: React.FC<InteractiveEngagementProps> = 
   const activeStreaksOpen = Boolean(isStreaksModalOpen || isSpinWheelOpen);
   const resolvedInitialTab: 1 | 2 = isSpinWheelOpen ? 2 : streaksInitialTab;
 
-  const handleCloseStreaks = () => {
+  const handleCloseStreaks = useCallback(() => {
     if (onCloseSpinWheel) onCloseSpinWheel();
     if (onCloseStreaksModal) onCloseStreaksModal();
-  };
+  }, [onCloseSpinWheel, onCloseStreaksModal]);
+
+  const handleModalAddXp = useCallback(
+    (amount: number) => {
+      addXp(amount, "daily_reward");
+    },
+    [addXp]
+  );
+
+  const handleModalAddDiamonds = useCallback(
+    (amount: number) => {
+      addDiamonds(amount);
+    },
+    [addDiamonds]
+  );
 
   return (
     <>
@@ -148,8 +162,8 @@ export const InteractiveEngagementSuite: React.FC<InteractiveEngagementProps> = 
         xp={gamification?.xp ?? 0}
         lives={livesCount}
         onClose={handleCloseStreaks}
-        onAddXp={(amount) => addXp(amount, "daily_reward")}
-        onAddDiamonds={(amount) => addDiamonds(amount)}
+        onAddXp={handleModalAddXp}
+        onAddDiamonds={handleModalAddDiamonds}
         onShowToast={onShowToast}
       />
 

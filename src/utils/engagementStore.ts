@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { doc, getDoc, setDoc, onSnapshot, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "../lib/firebase";
 import {
@@ -342,6 +342,13 @@ export function useEngagementStore() {
   );
   const [engagement, setEngagement] = useState<EngagementTelemetry>(loadStoredEngagement);
 
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const commitmentRef = useRef(commitment);
+  commitmentRef.current = commitment;
+  const dailyActivityRef = useRef(dailyActivity);
+  dailyActivityRef.current = dailyActivity;
+
   // Sync to local storage on changes
   useEffect(() => {
     localStorage.setItem(STUDENT_PROFILE_KEY, JSON.stringify(profile));
@@ -369,27 +376,45 @@ export function useEngagementStore() {
           if (snap.exists()) {
             const data = snap.data();
             if (data.studentProfile) {
-              setProfile((prev) => ({ 
-                ...prev, 
-                ...data.studentProfile, 
-                onboardingCompleted: data.studentProfile.onboardingCompleted !== undefined 
-                  ? Boolean(data.studentProfile.onboardingCompleted) 
-                  : Boolean(prev.onboardingCompleted), 
-                userId: currentUser.uid 
-              }));
+              setProfile((prev) => {
+                const next: StudentProfile = {
+                  ...prev,
+                  ...data.studentProfile,
+                  onboardingCompleted:
+                    data.studentProfile.onboardingCompleted !== undefined
+                      ? Boolean(data.studentProfile.onboardingCompleted)
+                      : Boolean(prev.onboardingCompleted),
+                  userId: currentUser.uid,
+                };
+                return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+              });
             } else {
-              setProfile({ ...DEFAULT_STUDENT_PROFILE, userId: currentUser.uid, onboardingCompleted: false });
+              setProfile((prev) => {
+                const next = { ...DEFAULT_STUDENT_PROFILE, userId: currentUser.uid, onboardingCompleted: false };
+                return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+              });
             }
             if (data.learningCommitment) {
-              setCommitment((prev) => ({ ...prev, ...data.learningCommitment, userId: currentUser.uid }));
+              setCommitment((prev) => {
+                const next = { ...prev, ...data.learningCommitment, userId: currentUser.uid };
+                return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+              });
             }
             if (data.dailyActivity && data.dailyActivity.date === getTodayStr()) {
-              setDailyActivity(data.dailyActivity);
+              setDailyActivity((prev) =>
+                JSON.stringify(prev) === JSON.stringify(data.dailyActivity) ? prev : data.dailyActivity
+              );
             }
           } else {
             // Brand new user registration: reset state to onboarding-ready
-            setProfile({ ...DEFAULT_STUDENT_PROFILE, userId: currentUser.uid, onboardingCompleted: false });
-            setCommitment({ ...DEFAULT_COMMITMENT, userId: currentUser.uid });
+            setProfile((prev) => {
+              const next = { ...DEFAULT_STUDENT_PROFILE, userId: currentUser.uid, onboardingCompleted: false };
+              return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+            });
+            setCommitment((prev) => {
+              const next = { ...DEFAULT_COMMITMENT, userId: currentUser.uid };
+              return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+            });
           }
         } catch (e) {
           console.warn("Could not sync engagement data from Firestore:", e);
@@ -401,132 +426,129 @@ export function useEngagementStore() {
   }, []);
 
   // Update profile handler
-  const updateProfile = (updated: Partial<StudentProfile>) => {
-    setProfile((prev) => {
-      const next = { ...prev, ...updated };
-      localStorage.setItem(STUDENT_PROFILE_KEY, JSON.stringify(next));
+  const updateProfile = useCallback((updated: Partial<StudentProfile>) => {
+    const next = { ...profileRef.current, ...updated };
+    profileRef.current = next;
+    localStorage.setItem(STUDENT_PROFILE_KEY, JSON.stringify(next));
+    setProfile(next);
 
-      // Re-generate missions if primary language or goal changed
-      if (updated.primaryLanguage || updated.learningGoal) {
-        setDailyActivity((prevAct) => ({
-          ...prevAct,
-          missions: generateDailyMissions(next, commitment)
-        }));
-      }
+    // Re-generate missions if primary language or goal changed
+    if (updated.primaryLanguage || updated.learningGoal) {
+      setDailyActivity((prevAct) => ({
+        ...prevAct,
+        missions: generateDailyMissions(next, commitmentRef.current)
+      }));
+    }
 
-      // Background cloud sync
-      if (auth.currentUser) {
-        setDoc(doc(db, "users", auth.currentUser.uid), {
-          studentProfile: cleanFirestoreData(next),
-          updatedAt: serverTimestamp()
-        }, { merge: true }).catch(console.warn);
-      }
-      return next;
-    });
-  };
+    // Background cloud sync
+    if (auth.currentUser) {
+      setDoc(doc(db, "users", auth.currentUser.uid), {
+        studentProfile: cleanFirestoreData(next),
+        updatedAt: serverTimestamp()
+      }, { merge: true }).catch(console.warn);
+    }
+  }, []);
 
   // Update commitment handler
-  const updateCommitment = (updated: Partial<LearningCommitment>) => {
-    setCommitment((prev) => {
-      const next = { ...prev, ...updated };
-      if (next.journeyDuration !== "custom") {
-        delete (next as any).customDurationDays;
-      }
-      localStorage.setItem(LEARNING_COMMITMENT_KEY, JSON.stringify(next));
+  const updateCommitment = useCallback((updated: Partial<LearningCommitment>) => {
+    const next = { ...commitmentRef.current, ...updated };
+    if (next.journeyDuration !== "custom") {
+      delete (next as any).customDurationDays;
+    }
+    commitmentRef.current = next;
+    localStorage.setItem(LEARNING_COMMITMENT_KEY, JSON.stringify(next));
+    setCommitment(next);
 
-      setDailyActivity((prevAct) => {
-        const nextMissions = generateDailyMissions(profile, next);
-        return {
-          ...prevAct,
-          missions: nextMissions
-        };
-      });
-
-      if (auth.currentUser) {
-        setDoc(doc(db, "users", auth.currentUser.uid), {
-          learningCommitment: cleanFirestoreData(next),
-          updatedAt: serverTimestamp()
-        }, { merge: true }).catch(console.warn);
-      }
-      return next;
+    setDailyActivity((prevAct) => {
+      const nextMissions = generateDailyMissions(profileRef.current, next);
+      return {
+        ...prevAct,
+        missions: nextMissions
+      };
     });
-  };
+
+    if (auth.currentUser) {
+      setDoc(doc(db, "users", auth.currentUser.uid), {
+        learningCommitment: cleanFirestoreData(next),
+        updatedAt: serverTimestamp()
+      }, { merge: true }).catch(console.warn);
+    }
+  }, []);
 
   // Complete a mission step
-  const completeMissionStep = (stepId: "learn" | "practice" | "think" | "challenge", gainedXp: number = 20, gainedThinkingXp: number = 0) => {
-    setDailyActivity((prev) => {
-      const nextMissions = prev.missions.map((m) => 
-        m.id === stepId ? { ...m, completed: true } : m
-      );
+  const completeMissionStep = useCallback((stepId: "learn" | "practice" | "think" | "challenge", gainedXp: number = 20, gainedThinkingXp: number = 0) => {
+    const prev = dailyActivityRef.current;
+    const nextMissions = prev.missions.map((m) =>
+      m.id === stepId ? { ...m, completed: true } : m
+    );
 
-      const nextEarnedXp = prev.earnedXP + gainedXp;
-      const nextThinkingXp = prev.thinkingXP + gainedThinkingXp;
-      const allDone = nextMissions.every((m) => m.completed) || nextEarnedXp >= prev.dailyGoalXP;
+    const nextEarnedXp = prev.earnedXP + gainedXp;
+    const nextThinkingXp = prev.thinkingXP + gainedThinkingXp;
+    const allDone = nextMissions.every((m) => m.completed) || nextEarnedXp >= prev.dailyGoalXP;
 
-      const nextState: DailyActivity = {
-        ...prev,
-        earnedXP: nextEarnedXp,
-        thinkingXP: nextThinkingXp,
-        missions: nextMissions,
-        goalCompleted: allDone,
-        lessonsCompleted: stepId === "learn" ? prev.lessonsCompleted + 1 : prev.lessonsCompleted,
-        practiceCompleted: stepId === "practice" ? prev.practiceCompleted + 1 : prev.practiceCompleted,
-        quickThinkCompleted: stepId === "think" ? prev.quickThinkCompleted + 1 : prev.quickThinkCompleted,
-        challengeCompleted: stepId === "challenge" ? prev.challengeCompleted + 1 : prev.challengeCompleted,
-      };
+    const nextState: DailyActivity = {
+      ...prev,
+      earnedXP: nextEarnedXp,
+      thinkingXP: nextThinkingXp,
+      missions: nextMissions,
+      goalCompleted: allDone,
+      lessonsCompleted: stepId === "learn" ? prev.lessonsCompleted + 1 : prev.lessonsCompleted,
+      practiceCompleted: stepId === "practice" ? prev.practiceCompleted + 1 : prev.practiceCompleted,
+      quickThinkCompleted: stepId === "think" ? prev.quickThinkCompleted + 1 : prev.quickThinkCompleted,
+      challengeCompleted: stepId === "challenge" ? prev.challengeCompleted + 1 : prev.challengeCompleted,
+    };
 
-      if (auth.currentUser) {
-        setDoc(doc(db, "users", auth.currentUser.uid), {
-          dailyActivity: cleanFirestoreData(nextState),
-          updatedAt: serverTimestamp()
-        }, { merge: true }).catch(console.warn);
-      }
+    dailyActivityRef.current = nextState;
+    setDailyActivity(nextState);
 
-      return nextState;
-    });
+    if (auth.currentUser) {
+      setDoc(doc(db, "users", auth.currentUser.uid), {
+        dailyActivity: cleanFirestoreData(nextState),
+        updatedAt: serverTimestamp()
+      }, { merge: true }).catch(console.warn);
+    }
 
     // Record engagement completion
-    setEngagement((prev) => ({
-      ...prev,
-      activitiesCompleted: prev.activitiesCompleted + 1,
-      questionsAttempted: prev.questionsAttempted + 1,
-      questionsCorrect: prev.questionsCorrect + 1,
+    setEngagement((prevEng) => ({
+      ...prevEng,
+      activitiesCompleted: prevEng.activitiesCompleted + 1,
+      questionsAttempted: prevEng.questionsAttempted + 1,
+      questionsCorrect: prevEng.questionsCorrect + 1,
       adaptiveModeActive: false // clear fatigue if making progress
     }));
-  };
+  }, []);
 
   // Record Daily Drop Claim
-  const claimDailyDropReward = (): { xp: number; credits: number } => {
+  const claimDailyDropReward = useCallback((): { xp: number; credits: number } => {
     const today = getTodayStr();
-    if (dailyActivity.loginRewardClaimed && dailyActivity.date === today) {
+    const curAct = dailyActivityRef.current;
+    if (curAct.loginRewardClaimed && curAct.date === today) {
       return { xp: 0, credits: 0 };
     }
 
     const reward = { xp: 15, credits: 5 };
+    const next: DailyActivity = {
+      ...curAct,
+      loginRewardClaimed: true,
+      earnedXP: curAct.earnedXP + reward.xp
+    };
 
-    setDailyActivity((prev) => {
-      const next: DailyActivity = {
-        ...prev,
-        loginRewardClaimed: true,
-        earnedXP: prev.earnedXP + reward.xp
-      };
+    dailyActivityRef.current = next;
+    setDailyActivity(next);
 
-      if (auth.currentUser) {
-        setDoc(doc(db, "users", auth.currentUser.uid), {
-          dailyActivity: cleanFirestoreData(next),
-          lastRewardClaimDate: today,
-          updatedAt: serverTimestamp()
-        }, { merge: true }).catch(console.warn);
-      }
-
-      return next;
-    });
+    if (auth.currentUser) {
+      setDoc(doc(db, "users", auth.currentUser.uid), {
+        dailyActivity: cleanFirestoreData(next),
+        lastRewardClaimDate: today,
+        updatedAt: serverTimestamp()
+      }, { merge: true }).catch(console.warn);
+    }
 
     return reward;
-  };
+  }, []);
 
   // Adaptive engagement signals detector
-  const recordEngagementSignal = (type: "skip" | "error" | "start" | "idle") => {
+  const recordEngagementSignal = useCallback((type: "skip" | "error" | "start" | "idle") => {
     setEngagement((prev) => {
       const next = { ...prev, lastActivity: new Date().toISOString() };
 
@@ -550,14 +572,14 @@ export function useEngagementStore() {
 
       return next;
     });
-  };
+  }, []);
 
-  const dismissAdaptiveIntervention = () => {
+  const dismissAdaptiveIntervention = useCallback(() => {
     setEngagement((prev) => ({
       ...prev,
       adaptiveModeActive: false
     }));
-  };
+  }, []);
 
   return {
     profile,

@@ -1,12 +1,4 @@
 import React, { useState, useEffect, useRef } from "react";
-import { doc, onSnapshot, setDoc, serverTimestamp } from "firebase/firestore";
-import { onAuthStateChanged } from "firebase/auth";
-import { auth, db } from "../../firebase";
-import {
-  resolveActiveUid,
-  handleFirestoreError,
-  FirestoreOperationType,
-} from "../../services/dailyLoginAndStreakService";
 import { useGamification } from "../../utils/gamificationStore";
 import { useEngagementStore } from "../../utils/engagementStore";
 import {
@@ -87,50 +79,6 @@ interface StoreState {
 
 const STORAGE_KEY = "techno_store_v1";
 
-function getScopedStoreKey(uid?: string): string {
-  const resolved = resolveActiveUid(uid);
-  return `${STORAGE_KEY}_${resolved}`;
-}
-
-function sanitizeInventoryMap(raw: unknown): Record<string, number> {
-  if (!raw || typeof raw !== "object") return {};
-  const cleaned: Record<string, number> = {};
-  Object.entries(raw as Record<string, unknown>).forEach(([k, v]) => {
-    const count = Math.floor(Number(v) || 0);
-    if (k && count > 0) {
-      cleaned[k] = count;
-    }
-  });
-  return cleaned;
-}
-
-function readLocalStoreData(uid?: string): { inv: Record<string, number>; boost: number; name?: string } {
-  const scopedKey = getScopedStoreKey(uid);
-  try {
-    const scopedRaw = localStorage.getItem(scopedKey);
-    if (scopedRaw) {
-      const parsed = JSON.parse(scopedRaw);
-      return {
-        inv: sanitizeInventoryMap(parsed.inv),
-        boost: typeof parsed.boost === "number" ? parsed.boost : 0,
-        name: typeof parsed.name === "string" ? parsed.name : undefined,
-      };
-    }
-    const legacyRaw = localStorage.getItem(STORAGE_KEY);
-    if (legacyRaw) {
-      const parsed = JSON.parse(legacyRaw);
-      return {
-        inv: sanitizeInventoryMap(parsed.inv),
-        boost: typeof parsed.boost === "number" ? parsed.boost : 0,
-        name: typeof parsed.name === "string" ? parsed.name : undefined,
-      };
-    }
-  } catch (e) {
-    console.warn("Error reading store state from localStorage", e);
-  }
-  return { inv: {}, boost: 0 };
-}
-
 interface StorePageProps {
   diamonds?: number;
   lives?: number;
@@ -183,13 +131,10 @@ export const StorePage: React.FC<StorePageProps> = ({
 
   // Busy flag ref to ignore taps while an animation plays
   const busyRef = useRef<boolean>(false);
-  const lastLocalInvMutationRef = useRef<number>(0);
 
   // Rename modal state for ID Card
   const [isRenameOpen, setIsRenameOpen] = useState<boolean>(false);
   const [renameInput, setRenameInput] = useState<string>("");
-
-  const [activeStoreUid, setActiveStoreUid] = useState<string>(() => resolveActiveUid());
 
   const [storeState, setStoreState] = useState<StoreState>(() => {
     const defaultName = profile?.username || "Techno";
@@ -198,16 +143,34 @@ export const StorePage: React.FC<StorePageProps> = ({
     const initialXp = typeof xp === "number" ? xp : (gamificationState?.xp ?? 0);
     const initialShield = typeof shield === "number" ? shield : 0;
 
-    const localData = readLocalStoreData();
-    return {
+    const defaultState: StoreState = {
       gems: initialGems,
       lives: initialLives,
       xp: initialXp,
-      name: profile?.username || localData.name || defaultName,
+      name: defaultName,
       shield: initialShield,
-      boost: localData.boost,
-      inv: localData.inv,
+      boost: 0,
+      inv: {},
     };
+
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        return {
+          ...defaultState,
+          ...parsed,
+          gems: initialGems,
+          lives: initialLives,
+          xp: initialXp,
+          shield: initialShield,
+          name: profile?.username || parsed.name || defaultName,
+        };
+      }
+    } catch (e) {
+      console.warn("Error reading store state from localStorage", e);
+    }
+    return defaultState;
   });
 
   // Display counters (D) for smooth flying particle incrementing
@@ -252,37 +215,17 @@ export const StorePage: React.FC<StorePageProps> = ({
 
   // Sync external backend values (diamonds, lives, xp, shield) directly to store state whenever they change
   useEffect(() => {
-    const nextGems = typeof diamonds === "number" ? diamonds : (gamificationState?.diamonds ?? 0);
-    const nextLives = typeof lives === "number" ? lives : 5;
-    const nextXp = typeof xp === "number" ? xp : (gamificationState?.xp ?? 0);
-    const nextShield = typeof shield === "number" ? shield : 0;
-
-    DRef.current.gems = nextGems;
-    DRef.current.lives = nextLives;
-    DRef.current.xp = nextXp;
-    DRef.current.shield = nextShield;
-
-    const roundedGems = Math.round(nextGems);
-    const roundedXp = Math.round(nextXp);
-
-    setDispCounters((prev) => {
-      if (
-        prev.gems === roundedGems &&
-        prev.lives === nextLives &&
-        prev.xp === roundedXp &&
-        prev.shield === nextShield
-      ) {
-        return prev;
-      }
-      return {
-        gems: roundedGems,
-        lives: nextLives,
-        xp: roundedXp,
-        shield: nextShield,
-      };
-    });
+    const extGems = typeof diamonds === "number" ? diamonds : gamificationState?.diamonds;
+    const extLives = typeof lives === "number" ? lives : undefined;
+    const extXp = typeof xp === "number" ? xp : gamificationState?.xp;
+    const extShield = typeof shield === "number" ? shield : undefined;
 
     setStoreState((prev) => {
+      const nextGems = extGems !== undefined ? extGems : prev.gems;
+      const nextLives = extLives !== undefined ? extLives : prev.lives;
+      const nextXp = extXp !== undefined ? extXp : prev.xp;
+      const nextShield = extShield !== undefined ? extShield : prev.shield;
+
       if (
         prev.gems === nextGems &&
         prev.lives === nextLives &&
@@ -291,8 +234,37 @@ export const StorePage: React.FC<StorePageProps> = ({
       ) {
         return prev;
       }
+
+      DRef.current.gems = nextGems;
+      DRef.current.lives = nextLives;
+      DRef.current.xp = nextXp;
+      DRef.current.shield = nextShield;
+
       return {
         ...prev,
+        gems: nextGems,
+        lives: nextLives,
+        xp: nextXp,
+        shield: nextShield,
+      };
+    });
+
+    setDispCounters((prev) => {
+      const nextGems = extGems !== undefined ? Math.round(extGems) : prev.gems;
+      const nextLives = extLives !== undefined ? extLives : prev.lives;
+      const nextXp = extXp !== undefined ? Math.round(extXp) : prev.xp;
+      const nextShield = extShield !== undefined ? extShield : prev.shield;
+
+      if (
+        prev.gems === nextGems &&
+        prev.lives === nextLives &&
+        prev.xp === nextXp &&
+        prev.shield === nextShield
+      ) {
+        return prev;
+      }
+
+      return {
         gems: nextGems,
         lives: nextLives,
         xp: nextXp,
@@ -308,112 +280,10 @@ export const StorePage: React.FC<StorePageProps> = ({
     }
   }, [profile?.username]);
 
-  // Sync storeInventory and storeBoostUntil with Firestore & per-UID localStorage
-  const syncStoreToFirebase = async (inv: Record<string, number>, boost: number) => {
-    const uid = auth.currentUser?.uid;
-    if (!uid) return;
-    const path = `users/${uid}`;
-    const cleanInv = sanitizeInventoryMap(inv);
-    try {
-      await setDoc(
-        doc(db, "users", uid),
-        {
-          storeInventory: cleanInv,
-          storeBoostUntil: typeof boost === "number" ? boost : 0,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    } catch (err) {
-      handleFirestoreError(err, FirestoreOperationType.WRITE, path);
-    }
-  };
-
-  useEffect(() => {
-    let unsubSnap: (() => void) | undefined;
-
-    const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
-      if (unsubSnap) {
-        unsubSnap();
-        unsubSnap = undefined;
-      }
-      const nextUid = resolveActiveUid(firebaseUser?.uid);
-      setActiveStoreUid(nextUid);
-
-      const localData = readLocalStoreData(nextUid);
-      setStoreState((prev) => ({
-        ...prev,
-        inv: localData.inv,
-        boost: Math.max(prev.boost, localData.boost),
-      }));
-
-      if (!firebaseUser?.uid) return;
-
-      const userPath = `users/${firebaseUser.uid}`;
-      const userRef = doc(db, "users", firebaseUser.uid);
-      unsubSnap = onSnapshot(
-        userRef,
-        (snapshot) => {
-          if (!snapshot.exists()) return;
-          if (snapshot.metadata.hasPendingWrites) return;
-          if (
-            snapshot.metadata.fromCache &&
-            Date.now() - lastLocalInvMutationRef.current < 2000
-          ) {
-            return;
-          }
-
-          const data = snapshot.data();
-          const hasRemoteInv =
-            data.storeInventory && typeof data.storeInventory === "object";
-
-          if (hasRemoteInv) {
-            const remoteInv = sanitizeInventoryMap(data.storeInventory);
-            const remoteBoost =
-              typeof data.storeBoostUntil === "number" ? data.storeBoostUntil : 0;
-
-            setStoreState((prev) => {
-              const nextState: StoreState = {
-                ...prev,
-                inv: remoteInv,
-                boost: Math.max(prev.boost, remoteBoost),
-              };
-              try {
-                localStorage.setItem(
-                  getScopedStoreKey(firebaseUser.uid),
-                  JSON.stringify(nextState)
-                );
-              } catch (e) {}
-              return nextState;
-            });
-          } else {
-            // Migrate any locally purchased inventory up to Firestore once
-            const currentLocal = readLocalStoreData(firebaseUser.uid);
-            if (Object.keys(currentLocal.inv).length > 0 || currentLocal.boost > 0) {
-              void syncStoreToFirebase(currentLocal.inv, currentLocal.boost);
-            }
-          }
-        },
-        (error) => {
-          handleFirestoreError(error, FirestoreOperationType.GET, userPath);
-        }
-      );
-    });
-
-    return () => {
-      unsubAuth();
-      if (unsubSnap) unsubSnap();
-    };
-  }, []);
-
-  // Save to per-UID localStorage (and mirror legacy key for safety) whenever storeState updates
+  // Save to localStorage whenever storeState updates
   const saveState = (newState: StoreState) => {
-    const cleanInv = sanitizeInventoryMap(newState.inv);
-    const normalized: StoreState = { ...newState, inv: cleanInv };
     try {
-      const payload = JSON.stringify(normalized);
-      localStorage.setItem(getScopedStoreKey(activeStoreUid), payload);
-      localStorage.setItem(STORAGE_KEY, payload);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(newState));
     } catch (e) {
       console.warn("Error saving store state", e);
     }
@@ -490,21 +360,12 @@ export const StorePage: React.FC<StorePageProps> = ({
         return;
       }
       const updatedGems = storeState.gems - totalCost;
-      const updatedInv = sanitizeInventoryMap({
-        ...storeState.inv,
-        [itemKey]: (storeState.inv[itemKey] || 0) + qty,
-      });
+      const updatedInv = { ...storeState.inv, [itemKey]: (storeState.inv[itemKey] || 0) + qty };
       const updated: StoreState = { ...storeState, gems: updatedGems, inv: updatedInv };
-      lastLocalInvMutationRef.current = Date.now();
       setStoreState(updated);
       saveState(updated);
-      void syncStoreToFirebase(updatedInv, updated.boost);
       syncDisplayValues(updated);
-      if (x.id === "shield_streak") {
-        showInternalToast(`${qty} × Streak Shield added to Inventory — tap Use in Inventory to activate!`);
-      } else {
-        showInternalToast(`${qty} × ${x.n} added to inventory`);
-      }
+      showInternalToast(`${qty} × ${x.n} added to inventory`);
     }
 
     closeSheet();
@@ -1020,7 +881,6 @@ export const StorePage: React.FC<StorePageProps> = ({
       }
     });
 
-    const cleanedInv = sanitizeInventoryMap(nextInv);
     const updatedState: StoreState = {
       gems: updatedGems,
       lives: updatedLives,
@@ -1028,12 +888,10 @@ export const StorePage: React.FC<StorePageProps> = ({
       name: updatedName,
       shield: updatedShield,
       boost: updatedBoost,
-      inv: cleanedInv,
+      inv: nextInv,
     };
 
-    lastLocalInvMutationRef.current = Date.now();
     saveState(updatedState);
-    void syncStoreToFirebase(cleanedInv, updatedBoost);
     setStoreState(updatedState);
 
     // Dark fullscreen overlay execution
@@ -1078,16 +936,14 @@ export const StorePage: React.FC<StorePageProps> = ({
     const currentQty = storeState.inv[itemKey] || 0;
     if (currentQty <= 0) return;
 
-    const nextInv = sanitizeInventoryMap({ ...storeState.inv, [itemKey]: currentQty - 1 });
+    const nextInv = { ...storeState.inv, [itemKey]: currentQty - 1 };
     const updated: StoreState = {
       ...storeState,
       name: trimmed,
       inv: nextInv,
     };
-    lastLocalInvMutationRef.current = Date.now();
     setStoreState(updated);
     saveState(updated);
-    void syncStoreToFirebase(nextInv, updated.boost);
     if (updateProfile) updateProfile({ username: trimmed });
     showInternalToast(`Name changed to @${trimmed}`);
     setIsRenameOpen(false);
@@ -1099,10 +955,6 @@ export const StorePage: React.FC<StorePageProps> = ({
   // Filter items
   const filteredItems = IT.filter((x) => cat === "All" || x.c === cat);
   const ownedItems = IT.filter((x) => (storeState.inv[x.k || x.id] || 0) > 0);
-  const totalInventoryCount = ownedItems.reduce(
-    (sum, item) => sum + (storeState.inv[item.k || item.id] || 0),
-    0
-  );
 
   const sanitizedHandle = storeState.name.toLowerCase().replace(/\s+/g, "");
 
@@ -1755,7 +1607,7 @@ export const StorePage: React.FC<StorePageProps> = ({
             className={tab === 2 ? "on" : ""}
             onClick={() => { if (!busyRef.current) setTab(2); }}
           >
-            Inventory{totalInventoryCount > 0 ? ` (${totalInventoryCount})` : ""}
+            Inventory
           </button>
         </div>
 

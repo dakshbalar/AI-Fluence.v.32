@@ -182,6 +182,16 @@ export function generatePersonalizedDailyQuests(
 /**
  * Fetch or initialize student daily quests from Firestore collection `student_daily_quests`
  */
+function canAccessFirestoreUser(userId?: string): boolean {
+  return Boolean(
+    userId &&
+      userId !== "guest_user" &&
+      userId !== "guest-player" &&
+      auth.currentUser &&
+      auth.currentUser.uid === userId
+  );
+}
+
 export async function fetchOrCreateStudentDailyQuests(
   userId: string,
   courseId?: string
@@ -189,6 +199,17 @@ export async function fetchOrCreateStudentDailyQuests(
   const today = getTodayStr();
   const docId = `${userId}_${today}`;
   const path = `student_daily_quests/${docId}`;
+
+  if (!canAccessFirestoreUser(userId)) {
+    return {
+      id: docId,
+      userId,
+      date: today,
+      quests: generatePersonalizedDailyQuests(userId, courseId),
+      allMandatoryCompleted: false,
+      updatedAt: new Date().toISOString(),
+    };
+  }
 
   try {
     const docRef = doc(db, "student_daily_quests", docId);
@@ -261,6 +282,8 @@ export async function saveStudentDailyQuests(
     localStorage.setItem(DAILY_QUESTS_STORAGE_KEY, JSON.stringify(quests));
   } catch {}
   emitDailyQuestsUpdated();
+
+  if (!canAccessFirestoreUser(userId)) return;
 
   try {
     const docRef = doc(db, "student_daily_quests", docId);
@@ -382,6 +405,19 @@ export async function fetchOrCreateDailyActivity(
   const docId = `${userId}_${today}`;
   const path = `daily_activity/${docId}`;
 
+  if (!canAccessFirestoreUser(userId)) {
+    return {
+      id: docId,
+      userId,
+      date: today,
+      activeMinutes: 0,
+      assessmentCompleted: false,
+      earnedXP: 0,
+      lessonsCompleted: 0,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
   try {
     const docRef = doc(db, "daily_activity", docId);
     const snap = await getDoc(docRef);
@@ -416,6 +452,7 @@ export async function updateDailyActivityRecord(
   userId: string,
   update: Partial<DailyActivityDoc>
 ): Promise<void> {
+  if (!canAccessFirestoreUser(userId)) return;
   const today = getTodayStr();
   const docId = `${userId}_${today}`;
   const path = `daily_activity/${docId}`;
@@ -443,6 +480,17 @@ export async function updateDailyActivityRecord(
  */
 export async function fetchStudentStreak(userId: string): Promise<StudentStreakDoc> {
   const path = `student_streaks/${userId}`;
+  if (!canAccessFirestoreUser(userId)) {
+    return {
+      id: userId,
+      userId,
+      currentStreak: 1,
+      highestStreak: 1,
+      lastCompletedDate: "",
+      history: [],
+      updatedAt: new Date().toISOString(),
+    };
+  }
   try {
     const docRef = doc(db, "student_streaks", userId);
     const snap = await getDoc(docRef);
@@ -546,31 +594,33 @@ export async function verifyAndRecordDailyStreak(
     updatedAt: new Date().toISOString()
   };
 
-  // Write to student_streaks
-  const streakPath = `student_streaks/${userId}`;
-  try {
-    await setDoc(doc(db, "student_streaks", userId), updatedStreakDoc, { merge: true });
-  } catch (e) {
-    handleFirestoreError(e, OperationType.WRITE, streakPath);
-  }
+  if (canAccessFirestoreUser(userId)) {
+    // Write to student_streaks
+    const streakPath = `student_streaks/${userId}`;
+    try {
+      await setDoc(doc(db, "student_streaks", userId), updatedStreakDoc, { merge: true });
+    } catch (e) {
+      handleFirestoreError(e, OperationType.WRITE, streakPath);
+    }
 
-  // Sync to users collection
-  const userPath = `users/${userId}`;
-  try {
-    await setDoc(
-      doc(db, "users", userId),
-      {
-        streak: newStreak,
-        currentStreak: newStreak,
-        highestStreak,
-        lastActiveDate: today,
-        lastStreakDate: today,
-        updatedAt: new Date().toISOString()
-      },
-      { merge: true }
-    );
-  } catch (e) {
-    handleFirestoreError(e, OperationType.WRITE, userPath);
+    // Sync to users collection
+    const userPath = `users/${userId}`;
+    try {
+      await setDoc(
+        doc(db, "users", userId),
+        {
+          streak: newStreak,
+          currentStreak: newStreak,
+          highestStreak,
+          lastActiveDate: today,
+          lastStreakDate: today,
+          updatedAt: new Date().toISOString()
+        },
+        { merge: true }
+      );
+    } catch (e) {
+      handleFirestoreError(e, OperationType.WRITE, userPath);
+    }
   }
 
   syncExternalStreakToLoginService(userId, newStreak, today);
@@ -612,6 +662,10 @@ export async function fetchStudentMonthlyQuestProgress(
   const totalDays = getDaysInMonth(year, monthIndex);
   const docId = `${userId}_${year}_${monthIndex}`;
   const path = `student_monthly_quests/${docId}`;
+
+  if (!canAccessFirestoreUser(userId)) {
+    return { completedDays: 0, totalDays, completedDates: [] };
+  }
 
   try {
     const docRef = doc(db, "student_monthly_quests", docId);
@@ -663,6 +717,7 @@ export async function recordMonthlyQuestDayCompletion(
   monthIndex: number,
   dateStr: string
 ): Promise<number> {
+  if (!canAccessFirestoreUser(userId)) return 0;
   const totalDays = getDaysInMonth(year, monthIndex);
   const docId = `${userId}_${year}_${monthIndex}`;
 

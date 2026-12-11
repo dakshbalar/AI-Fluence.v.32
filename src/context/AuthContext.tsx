@@ -110,19 +110,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Monitor Firebase Auth State
   useEffect(() => {
+    let unsubProfile: (() => void) | undefined;
+    let isCancelled = false;
+
     const unsubscribe = onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
+      if (unsubProfile) {
+        unsubProfile();
+        unsubProfile = undefined;
+      }
+      if (isCancelled) return;
+
       if (fbUser) {
         setIsGuest(false);
         try {
           localStorage.setItem("pq_is_guest", "false");
         } catch {}
 
-        setUser({
-          uid: fbUser.uid,
-          email: fbUser.email,
-          displayName: fbUser.displayName || "AI Fluence Coder",
-          photoURL: fbUser.photoURL,
-        });
+        setUser((prev) =>
+          prev &&
+          prev.uid === fbUser.uid &&
+          prev.email === fbUser.email &&
+          prev.displayName === (fbUser.displayName || "AI Fluence Coder") &&
+          prev.photoURL === fbUser.photoURL
+            ? prev
+            : {
+                uid: fbUser.uid,
+                email: fbUser.email,
+                displayName: fbUser.displayName || "AI Fluence Coder",
+                photoURL: fbUser.photoURL,
+              }
+        );
 
         // Initialize / Sync Firestore profile
         const userRef = doc(db, "users", fbUser.uid);
@@ -165,13 +182,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           console.warn("Could not bootstrap user profile in Firestore:", err);
         }
 
+        if (isCancelled) return;
+
         // Real-time listener on user profile
-        const unsubProfile = onSnapshot(
+        unsubProfile = onSnapshot(
           userRef,
           (docSnap) => {
             if (docSnap.exists()) {
               const d = docSnap.data();
-              setProfile({
+              const nextProfile: UserProfile = {
                 uid: fbUser.uid,
                 userCode: d.userCode || localStorage.getItem("aifluence_user_code") || "AIF-7K4X9P",
                 username: d.playerName || d.displayName || fbUser.displayName || "AI Fluence Coder",
@@ -192,16 +211,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 experienceLevel: d.experienceLevel || "beginner",
                 createdAt: d.createdAt,
                 updatedAt: d.updatedAt,
+              };
+              setProfile((prev) => {
+                if (
+                  prev &&
+                  prev.uid === nextProfile.uid &&
+                  prev.userCode === nextProfile.userCode &&
+                  prev.username === nextProfile.username &&
+                  prev.displayName === nextProfile.displayName &&
+                  prev.xp === nextProfile.xp &&
+                  prev.diamonds === nextProfile.diamonds &&
+                  prev.plays === nextProfile.plays &&
+                  prev.trophies === nextProfile.trophies &&
+                  prev.level === nextProfile.level &&
+                  prev.streak === nextProfile.streak &&
+                  prev.avatarId === nextProfile.avatarId &&
+                  prev.currentLeagueId === nextProfile.currentLeagueId &&
+                  prev.currentClanId === nextProfile.currentClanId &&
+                  JSON.stringify(prev.equippedItems || {}) === JSON.stringify(nextProfile.equippedItems || {})
+                ) {
+                  return prev;
+                }
+                return nextProfile;
               });
             }
           },
           (error) => {
-            handleFirestoreError(error, OperationType.GET, `users/${fbUser.uid}`, fbUser);
+            try {
+              handleFirestoreError(error, OperationType.GET, `users/${fbUser.uid}`, fbUser);
+            } catch (e) {
+              console.warn("AuthContext Firestore snapshot error:", e);
+            }
           }
         );
 
         setLoading(false);
-        return () => unsubProfile();
       } else {
         // Guest mode fallback
         setUser(null);
@@ -210,7 +254,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      isCancelled = true;
+      unsubscribe();
+      if (unsubProfile) unsubProfile();
+    };
   }, []);
 
   const loginWithGoogle = async () => {

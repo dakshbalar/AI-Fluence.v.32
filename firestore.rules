@@ -114,7 +114,11 @@ service cloud.firestore {
 
     // 18. Student Streaks
     match /student_streaks/{userId} {
-      allow read, write: if isSignedIn();
+      allow read, write: if isOwner(userId);
+
+      match /history/{dateStr} {
+        allow read, write: if isOwner(userId);
+      }
     }
 
     // 19. Student Monthly Quests
@@ -189,6 +193,26 @@ service cloud.firestore {
 
     // 33. Student Learning Telemetry Events
     match /user_telemetry_events/{eventId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // 34. User Inventories
+    match /user_inventories/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // 35. Level Attempts
+    match /level_attempts/{attemptId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // 36. Lives Logs
+    match /lives_logs/{logId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // 37. Class Feed
+    match /class_feed/{postId} {
       allow read, write: if isSignedIn();
     }
   }

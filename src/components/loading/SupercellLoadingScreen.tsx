@@ -12,13 +12,19 @@ export const SupercellLoadingScreen: React.FC<SupercellLoadingScreenProps> = ({
   minDurationMs = 1500,
 }) => {
   const [progress, setProgress] = useState(15);
+  const onLoadedRef = React.useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
 
   useEffect(() => {
+    let completed = false;
     const timer = setInterval(() => {
       setProgress((prev) => {
         if (prev >= 100) {
           clearInterval(timer);
-          setTimeout(onLoaded, 250);
+          if (!completed) {
+            completed = true;
+            setTimeout(() => onLoadedRef.current(), 250);
+          }
           return 100;
         }
         return prev + Math.floor(Math.random() * 20) + 15;
@@ -26,7 +32,7 @@ export const SupercellLoadingScreen: React.FC<SupercellLoadingScreenProps> = ({
     }, minDurationMs / 6);
 
     return () => clearInterval(timer);
-  }, [onLoaded, minDurationMs]);
+  }, [minDurationMs]);
 
   return (
     <div

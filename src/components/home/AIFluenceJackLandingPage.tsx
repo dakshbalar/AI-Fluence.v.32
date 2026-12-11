@@ -434,6 +434,8 @@ const TypewriterTitle: React.FC<{ onComplete?: () => void }> = ({ onComplete }) 
   const [line1, setLine1] = useState("");
   const [line2, setLine2] = useState("");
   const [phase, setPhase] = useState<'line1' | 'line2' | 'done'>('line1');
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   useEffect(() => {
     let i = 0;
@@ -460,12 +462,12 @@ const TypewriterTitle: React.FC<{ onComplete?: () => void }> = ({ onComplete }) 
       } else {
         clearInterval(t2);
         setPhase('done');
-        if (onComplete) onComplete();
+        if (onCompleteRef.current) onCompleteRef.current();
       }
     }, 65);
 
     return () => clearInterval(t2);
-  }, [phase, onComplete]);
+  }, [phase]);
 
   return (
     <h1 className="hero-heading font-black uppercase tracking-tight leading-[1.04] text-center font-sans">

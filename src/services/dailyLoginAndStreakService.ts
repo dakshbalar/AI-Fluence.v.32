@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   doc,
   getDoc,
@@ -99,8 +99,59 @@ export interface DailyLoginStreakState {
   updatedAt: string;
 }
 
+export interface UseDailyLoginOptions {
+  enabled?: boolean;
+  skipSessionSync?: boolean;
+}
+
 export const STREAK_UPDATED_EVENT = "aifluence-streak-updated";
 const STORAGE_PREFIX = "aifluence_daily_login_streak_v2_";
+
+function areActivityDatesEqual(
+  a?: Record<string, boolean>,
+  b?: Record<string, boolean>
+): boolean {
+  const keysA = Object.keys(a || {}).filter((k) => Boolean(a?.[k]));
+  const keysB = Object.keys(b || {}).filter((k) => Boolean(b?.[k]));
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!b?.[k]) return false;
+  }
+  return true;
+}
+
+export function areStreakStatesEqual(
+  a: DailyLoginStreakState,
+  b: DailyLoginStreakState
+): boolean {
+  if (a === b) return true;
+  return (
+    a.uid === b.uid &&
+    a.dailyLoginStreak === b.dailyLoginStreak &&
+    a.highestLoginStreak === b.highestLoginStreak &&
+    a.totalLoginDays === b.totalLoginDays &&
+    a.lastLoginDate === b.lastLoginDate &&
+    a.previousLoginDate === b.previousLoginDate &&
+    a.lastLoginBonusClaimDate === b.lastLoginBonusClaimDate &&
+    a.spinWheelLastSpunDate === b.spinWheelLastSpunDate &&
+    a.spinWheelLastSpunAt === b.spinWheelLastSpunAt &&
+    a.spinWheelNextResetAt === b.spinWheelNextResetAt &&
+    a.streakShields === b.streakShields &&
+    a.shieldExplicitlyGranted === b.shieldExplicitlyGranted &&
+    (a.shieldActivatedAt || "") === (b.shieldActivatedAt || "") &&
+    a.learningStreak === b.learningStreak &&
+    a.highestLearningStreak === b.highestLearningStreak &&
+    a.lastLearningDoneDate === b.lastLearningDoneDate &&
+    a.shieldProtectedToday === b.shieldProtectedToday &&
+    a.shieldProtectedDate === b.shieldProtectedDate &&
+    a.daysAway === b.daysAway &&
+    a.lastWelcomeBackDate === b.lastWelcomeBackDate &&
+    a.welcomeBackPending === b.welcomeBackPending &&
+    a.streakShieldUsedOnReturn === b.streakShieldUsedOnReturn &&
+    a.previousStreakBeforeReturn === b.previousStreakBeforeReturn &&
+    areActivityDatesEqual(a.learningActivityDates, b.learningActivityDates)
+  );
+}
 
 export function resolveActiveUid(uidInput?: string): string {
   if (uidInput && uidInput !== "guest_user" && uidInput !== "guest-player") {
@@ -261,13 +312,31 @@ export function loadLocalStreakState(uid?: string): DailyLoginStreakState {
   return getDefaultState(effectiveUid);
 }
 
-function saveLocalStreakState(state: DailyLoginStreakState): void {
+function saveLocalStreakState(state: DailyLoginStreakState): boolean {
+  let changed = true;
   try {
-    localStorage.setItem(`${STORAGE_PREFIX}${state.uid}`, JSON.stringify(state));
+    const key = `${STORAGE_PREFIX}${state.uid}`;
+    const existingRaw = localStorage.getItem(key);
+    if (existingRaw) {
+      const existing = normalizeStateForToday({
+        ...getDefaultState(state.uid),
+        ...(JSON.parse(existingRaw) as Partial<DailyLoginStreakState>),
+        uid: state.uid,
+      });
+      if (areStreakStatesEqual(existing, state)) {
+        changed = false;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(key, JSON.stringify(state));
+    }
   } catch (e) {
     console.warn("Failed saving local daily login streak state", e);
   }
-  window.dispatchEvent(new CustomEvent(STREAK_UPDATED_EVENT, { detail: state }));
+  if (changed) {
+    window.dispatchEvent(new CustomEvent(STREAK_UPDATED_EVENT, { detail: state }));
+  }
+  return changed;
 }
 
 async function syncStreakStateToFirestore(state: DailyLoginStreakState): Promise<void> {
@@ -300,6 +369,14 @@ async function syncStreakStateToFirestore(state: DailyLoginStreakState): Promise
         streak: effectiveFireStreak,
         currentStreak: state.learningStreak,
         longestStreak: Math.max(state.highestLearningStreak, effectiveFireStreak),
+        ...(effectiveFireStreak > 0
+          ? {
+              lastActivityDate:
+                state.lastLearningDoneDate ||
+                state.lastLoginBonusClaimDate ||
+                getLocalDateStr(),
+            }
+          : {}),
         lastStreakDate: state.lastLearningDoneDate,
         lastWelcomeBackDate: state.lastWelcomeBackDate,
         shieldProtectedDate: state.shieldProtectedDate,
@@ -311,8 +388,9 @@ async function syncStreakStateToFirestore(state: DailyLoginStreakState): Promise
   } catch (error) {
     try {
       handleFirestoreError(error, FirestoreOperationType.WRITE, userPath);
-    } catch {
-      throw error;
+    } catch (e) {
+      console.warn("Streak user sync skipped:", e);
+      return;
     }
   }
 
@@ -336,7 +414,11 @@ async function syncStreakStateToFirestore(state: DailyLoginStreakState): Promise
       { merge: true }
     );
   } catch (error) {
-    handleFirestoreError(error, FirestoreOperationType.WRITE, streakPath);
+    try {
+      handleFirestoreError(error, FirestoreOperationType.WRITE, streakPath);
+    } catch (e) {
+      console.warn("Streak mirror sync skipped:", e);
+    }
   }
 }
 
@@ -475,6 +557,9 @@ function mergeLocalAndRemoteStreakState(
   });
 }
 
+const inFlightSessionSyncs = new Map<string, Promise<DailyLoginStreakState>>();
+const completedSessionSyncDate = new Map<string, string>();
+
 /**
  * Call once on user sign-in / session boot to record login date,
  * calculate daysAway accurately BEFORE overwriting lastLoginDate,
@@ -485,133 +570,161 @@ export async function syncSessionLoginAndAbsence(
 ): Promise<DailyLoginStreakState> {
   const uid = resolveActiveUid(uidInput);
   const today = getLocalDateStr();
-  const yesterday = getYesterdayLocalDateStr();
 
-  let current = loadLocalStreakState(uid);
-  let hasStoredHistory = false;
-  try {
-    hasStoredHistory = Boolean(localStorage.getItem(`${STORAGE_PREFIX}${uid}`));
-  } catch {}
-
-  // Hydrate from Firestore if signed in
-  if (uid !== "guest_user" && auth.currentUser?.uid === uid) {
-    try {
-      const userSnap = await getDoc(doc(db, "users", uid));
-      if (userSnap.exists()) {
-        hasStoredHistory = true;
-        current = mergeLocalAndRemoteStreakState(uid, current, userSnap.data());
-      }
-      // Also check student_streaks for spin cooldown / streak backup
-      const streakSnap = await getDoc(doc(db, "student_streaks", uid));
-      if (streakSnap.exists()) {
-        const sData = streakSnap.data();
-        const remoteSpinLast = Number(sData.spinWheelLastSpunAt) || 0;
-        const remoteSpinNext = Number(sData.spinWheelNextResetAt) || 0;
-        if (remoteSpinLast > current.spinWheelLastSpunAt) {
-          current.spinWheelLastSpunAt = remoteSpinLast;
-        }
-        if (remoteSpinNext > current.spinWheelNextResetAt) {
-          current.spinWheelNextResetAt = remoteSpinNext;
-        }
-        if (
-          sData.lastCompletedDate === today &&
-          current.learningStreak <= 0 &&
-          typeof sData.currentStreak === "number" &&
-          sData.currentStreak > 0
-        ) {
-          current.learningStreak = sData.currentStreak;
-          current.lastLearningDoneDate = today;
-        }
-      }
-    } catch (error) {
-      handleFirestoreError(error, FirestoreOperationType.GET, `users/${uid}`);
-    }
+  const existingPromise = inFlightSessionSyncs.get(uid);
+  if (existingPromise) {
+    return existingPromise;
   }
+
+  if (completedSessionSyncDate.get(uid) === today) {
+    return loadLocalStreakState(uid);
+  }
+
+  const runSync = async (): Promise<DailyLoginStreakState> => {
+    const yesterday = getYesterdayLocalDateStr();
+
+    let current = loadLocalStreakState(uid);
+    let hasStoredHistory = false;
+    try {
+      hasStoredHistory = Boolean(localStorage.getItem(`${STORAGE_PREFIX}${uid}`));
+    } catch {}
+
+    // Hydrate from Firestore if signed in
+    if (uid !== "guest_user" && auth.currentUser?.uid === uid) {
+      try {
+        const userSnap = await getDoc(doc(db, "users", uid));
+        if (userSnap.exists()) {
+          hasStoredHistory = true;
+          current = mergeLocalAndRemoteStreakState(uid, current, userSnap.data());
+        }
+        // Also check student_streaks for spin cooldown / streak backup
+        const streakSnap = await getDoc(doc(db, "student_streaks", uid));
+        if (streakSnap.exists()) {
+          const sData = streakSnap.data();
+          const remoteSpinLast = Number(sData.spinWheelLastSpunAt) || 0;
+          const remoteSpinNext = Number(sData.spinWheelNextResetAt) || 0;
+          if (remoteSpinLast > current.spinWheelLastSpunAt) {
+            current.spinWheelLastSpunAt = remoteSpinLast;
+          }
+          if (remoteSpinNext > current.spinWheelNextResetAt) {
+            current.spinWheelNextResetAt = remoteSpinNext;
+          }
+          if (
+            sData.lastCompletedDate === today &&
+            current.learningStreak <= 0 &&
+            typeof sData.currentStreak === "number" &&
+            sData.currentStreak > 0
+          ) {
+            current.learningStreak = sData.currentStreak;
+            current.lastLearningDoneDate = today;
+          }
+        }
+      } catch (error) {
+        try {
+          handleFirestoreError(error, FirestoreOperationType.GET, `users/${uid}`);
+        } catch (err) {
+          console.warn("Streak Firestore hydration warning:", err);
+        }
+      }
+    }
 
   // First ever visit -> start clean on today without Welcome Back
-  if (!hasStoredHistory) {
-    const fresh: DailyLoginStreakState = {
-      ...current,
-      streakShields: 0,
-      shieldExplicitlyGranted: false,
-      lastLoginDate: today,
-      previousLoginDate: today,
-      lastLoginTimestamp: new Date().toISOString(),
-      daysAway: 0,
-      welcomeBackPending: false,
-      updatedAt: new Date().toISOString(),
-    };
-    saveLocalStreakState(fresh);
-    syncStreakStateToFirestore(fresh).catch(() => {});
-    return fresh;
-  }
-
-  const prevLogin = current.lastLoginDate || today;
-  const computedDaysAway = diffCalendarDays(prevLogin, today);
-
-  // Preserve previousLoginDate for today if we already computed it today
-  const effectivePrevLogin = prevLogin === today ? current.previousLoginDate || today : prevLogin;
-  const daysAway =
-    prevLogin === today ? current.daysAway || 0 : computedDaysAway;
-
-  let nextLearningStreak = current.learningStreak;
-  let nextShields = current.streakShields;
-  let shieldUsedOnReturn = current.streakShieldUsedOnReturn;
-  let shieldProtectedDate = current.shieldProtectedDate;
-  let prevStreakSnapshot = current.previousStreakBeforeReturn || current.learningStreak;
-
-  // Missed at least 1 full day of learning streak
-  if (
-    current.lastLearningDoneDate &&
-    current.lastLearningDoneDate !== today &&
-    current.lastLearningDoneDate !== yesterday &&
-    shieldProtectedDate !== today
-  ) {
-    prevStreakSnapshot = current.learningStreak;
-    if (current.learningStreak > 0 && current.streakShields > 0 && current.shieldExplicitlyGranted) {
-      nextShields = Math.max(0, current.streakShields - 1);
-      shieldUsedOnReturn = true;
-      shieldProtectedDate = today;
-      // Keep learning streak alive via purchased/used shield
-    } else {
-      shieldUsedOnReturn = false;
-      nextLearningStreak = 0;
+    if (!hasStoredHistory) {
+      const fresh: DailyLoginStreakState = {
+        ...current,
+        streakShields: 0,
+        shieldExplicitlyGranted: false,
+        lastLoginDate: today,
+        previousLoginDate: today,
+        lastLoginTimestamp: new Date().toISOString(),
+        daysAway: 0,
+        welcomeBackPending: false,
+        updatedAt: new Date().toISOString(),
+      };
+      saveLocalStreakState(fresh);
+      syncStreakStateToFirestore(fresh).catch(() => {});
+      completedSessionSyncDate.set(uid, today);
+      return fresh;
     }
-  }
 
-  // Reset daily login streak if gap since last claim is >= 2 days
-  let nextLoginStreak = current.dailyLoginStreak;
-  if (
-    current.lastLoginBonusClaimDate &&
-    current.lastLoginBonusClaimDate !== today &&
-    current.lastLoginBonusClaimDate !== yesterday
-  ) {
-    nextLoginStreak = 0;
-  }
+    const prevLogin = current.lastLoginDate || today;
+    const computedDaysAway = diffCalendarDays(prevLogin, today);
 
-  const shouldShowWelcomeBack =
-    daysAway >= 3 && current.lastWelcomeBackDate !== today;
+    // Preserve previousLoginDate for today if we already computed it today
+    const effectivePrevLogin = prevLogin === today ? current.previousLoginDate || today : prevLogin;
+    const daysAway =
+      prevLogin === today ? current.daysAway || 0 : computedDaysAway;
 
-  const updated: DailyLoginStreakState = normalizeStateForToday({
-    ...current,
-    dailyLoginStreak: nextLoginStreak,
-    learningStreak: nextLearningStreak,
-    streakShields: nextShields,
-    lastLoginDate: today,
-    previousLoginDate: effectivePrevLogin,
-    lastLoginTimestamp: new Date().toISOString(),
-    shieldProtectedDate,
-    shieldProtectedToday: shieldProtectedDate === today,
-    daysAway,
-    welcomeBackPending: shouldShowWelcomeBack,
-    streakShieldUsedOnReturn: shieldUsedOnReturn,
-    previousStreakBeforeReturn: prevStreakSnapshot,
-    updatedAt: new Date().toISOString(),
+    let nextLearningStreak = current.learningStreak;
+    let nextShields = current.streakShields;
+    let shieldUsedOnReturn = current.streakShieldUsedOnReturn;
+    let shieldProtectedDate = current.shieldProtectedDate;
+    let prevStreakSnapshot = current.previousStreakBeforeReturn || current.learningStreak;
+
+    // Missed at least 1 full day of learning streak
+    if (
+      current.lastLearningDoneDate &&
+      current.lastLearningDoneDate !== today &&
+      current.lastLearningDoneDate !== yesterday &&
+      shieldProtectedDate !== today
+    ) {
+      prevStreakSnapshot = current.learningStreak;
+      if (current.learningStreak > 0 && current.streakShields > 0 && current.shieldExplicitlyGranted) {
+        nextShields = Math.max(0, current.streakShields - 1);
+        shieldUsedOnReturn = true;
+        shieldProtectedDate = today;
+        // Keep learning streak alive via purchased/used shield
+      } else {
+        shieldUsedOnReturn = false;
+        nextLearningStreak = 0;
+      }
+    }
+
+    // Reset daily login streak if gap since last claim is >= 2 days
+    let nextLoginStreak = current.dailyLoginStreak;
+    if (
+      current.lastLoginBonusClaimDate &&
+      current.lastLoginBonusClaimDate !== today &&
+      current.lastLoginBonusClaimDate !== yesterday
+    ) {
+      nextLoginStreak = 0;
+    }
+
+    const shouldShowWelcomeBack =
+      daysAway >= 3 && current.lastWelcomeBackDate !== today;
+
+    const updated: DailyLoginStreakState = normalizeStateForToday({
+      ...current,
+      dailyLoginStreak: nextLoginStreak,
+      learningStreak: nextLearningStreak,
+      streakShields: nextShields,
+      lastLoginDate: today,
+      previousLoginDate: effectivePrevLogin,
+      lastLoginTimestamp: new Date().toISOString(),
+      shieldProtectedDate,
+      shieldProtectedToday: shieldProtectedDate === today,
+      daysAway,
+      welcomeBackPending: shouldShowWelcomeBack,
+      streakShieldUsedOnReturn: shieldUsedOnReturn,
+      previousStreakBeforeReturn: prevStreakSnapshot,
+      updatedAt: current.updatedAt || new Date().toISOString(),
+    });
+
+    const changed = saveLocalStreakState(updated);
+    if (changed) {
+      syncStreakStateToFirestore(updated).catch(() => {});
+    }
+    completedSessionSyncDate.set(uid, today);
+    return updated;
+  };
+
+  const promise = runSync().finally(() => {
+    if (inFlightSessionSyncs.get(uid) === promise) {
+      inFlightSessionSyncs.delete(uid);
+    }
   });
-
-  saveLocalStreakState(updated);
-  syncStreakStateToFirestore(updated).catch(() => {});
-  return updated;
+  inFlightSessionSyncs.set(uid, promise);
+  return promise;
 }
 
 export function claimDailyLoginBonus(
@@ -802,12 +915,19 @@ export function resolveWelcomeBack(uidInput?: string): DailyLoginStreakState {
   return updated;
 }
 
-export function useDailyLoginAndStreak(uidInput?: string) {
+export function useDailyLoginAndStreak(
+  uidInput?: string,
+  options?: UseDailyLoginOptions
+) {
+  const enabled = options?.enabled ?? true;
+  const skipSessionSync = options?.skipSessionSync ?? false;
+
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
-      setAuthUid(u?.uid || null);
+      const nextUid = u?.uid || null;
+      setAuthUid((prev) => (prev === nextUid ? prev : nextUid));
     });
     return () => unsub();
   }, []);
@@ -821,31 +941,59 @@ export function useDailyLoginAndStreak(uidInput?: string) {
     loadLocalStreakState(effectiveUid)
   );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    setStreakState(loadLocalStreakState(effectiveUid));
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    const local = loadLocalStreakState(effectiveUid);
+    setStreakState((prev) => (areStreakStatesEqual(prev, local) ? prev : local));
+
+    if (skipSessionSync) return;
+
+    let cancelled = false;
     syncSessionLoginAndAbsence(effectiveUid)
       .then((synced) => {
-        setStreakState(synced);
+        if (!cancelled && mountedRef.current) {
+          setStreakState((prev) =>
+            areStreakStatesEqual(prev, synced) ? prev : synced
+          );
+        }
       })
       .catch(() => {});
-  }, [effectiveUid]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveUid, enabled, skipSessionSync]);
 
   // Automatically unlock Spin Wheel when the 4-hour cooldown expires
   useEffect(() => {
+    if (!enabled) return;
     const nextResetAt = getSpinWheelNextResetAt(streakState);
     if (!nextResetAt || nextResetAt <= Date.now()) return;
     const remaining = nextResetAt - Date.now();
     const timer = setTimeout(() => {
       setNowMs(Date.now());
-      setStreakState(loadLocalStreakState(effectiveUid));
+      const latest = loadLocalStreakState(effectiveUid);
+      setStreakState((prev) => (areStreakStatesEqual(prev, latest) ? prev : latest));
     }, Math.min(remaining + 250, 2147483000));
     return () => clearTimeout(timer);
-  }, [streakState.spinWheelNextResetAt, streakState.spinWheelLastSpunAt, effectiveUid]);
+  }, [enabled, streakState.spinWheelNextResetAt, streakState.spinWheelLastSpunAt, effectiveUid]);
 
   useEffect(() => {
+    if (!enabled) return;
+
     const refreshFromLocal = () => {
-      setStreakState(loadLocalStreakState(effectiveUid));
+      const latest = loadLocalStreakState(effectiveUid);
+      setStreakState((prev) => (areStreakStatesEqual(prev, latest) ? prev : latest));
       setNowMs(Date.now());
     };
 
@@ -860,13 +1008,19 @@ export function useDailyLoginAndStreak(uidInput?: string) {
           if (!snap.exists()) return;
           const local = loadLocalStreakState(effectiveUid);
           const merged = mergeLocalAndRemoteStreakState(effectiveUid, local, snap.data());
-          try {
-            localStorage.setItem(`${STORAGE_PREFIX}${effectiveUid}`, JSON.stringify(merged));
-          } catch {}
-          setStreakState(merged);
+          if (!areStreakStatesEqual(local, merged)) {
+            try {
+              localStorage.setItem(`${STORAGE_PREFIX}${effectiveUid}`, JSON.stringify(merged));
+            } catch {}
+          }
+          setStreakState((prev) => (areStreakStatesEqual(prev, merged) ? prev : merged));
         },
         (error) => {
-          handleFirestoreError(error, FirestoreOperationType.GET, `users/${effectiveUid}`);
+          try {
+            handleFirestoreError(error, FirestoreOperationType.GET, `users/${effectiveUid}`);
+          } catch (err) {
+            console.warn("Streak snapshot fallback:", err);
+          }
         }
       );
     }
@@ -876,6 +1030,12 @@ export function useDailyLoginAndStreak(uidInput?: string) {
       window.removeEventListener("storage", refreshFromLocal);
       if (unsubUser) unsubUser();
     };
+  }, [effectiveUid, enabled]);
+
+  const refresh = useCallback(() => {
+    setNowMs(Date.now());
+    const latest = loadLocalStreakState(effectiveUid);
+    setStreakState((prev) => (areStreakStatesEqual(prev, latest) ? prev : latest));
   }, [effectiveUid]);
 
   const today = getLocalDateStr();
@@ -891,10 +1051,7 @@ export function useDailyLoginAndStreak(uidInput?: string) {
     spinLockedToday: spinLocked,
     spinNextResetAt,
     learningDoneToday,
-    refresh: () => {
-      setNowMs(Date.now());
-      setStreakState(loadLocalStreakState(effectiveUid));
-    },
+    refresh,
   };
 }
 

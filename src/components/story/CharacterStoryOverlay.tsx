@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
   Sparkles, 
@@ -61,6 +61,8 @@ export const CharacterStoryOverlay: React.FC<CharacterStoryOverlayProps> = ({
   const [isTypingComplete, setIsTypingComplete] = useState(false);
 
   const { addXp } = useGamification();
+  const addXpRef = useRef(addXp);
+  addXpRef.current = addXp;
   const activeStep: StoryDialogueStep = event.steps[currentStepIndex] || event.steps[0];
 
   // Determine active speaker & mood
@@ -130,9 +132,9 @@ export const CharacterStoryOverlay: React.FC<CharacterStoryOverlayProps> = ({
     if (activeStep?.specialEffect === "xp_burst" && !xpClaimed) {
       setXpClaimed(true);
       const amount = activeStep.xpAmount || 120;
-      addXp(amount, "Daily Story Drop");
+      addXpRef.current(amount, "Daily Story Drop");
     }
-  }, [activeStep, xpClaimed, addXp]);
+  }, [activeStep?.specialEffect, activeStep?.xpAmount, xpClaimed]);
 
   // Smooth running typewriter text
   useEffect(() => {

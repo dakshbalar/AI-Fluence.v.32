@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   ArrowLeft,
@@ -355,13 +355,15 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
   const [clickSparks, setClickSparks] = useState<{ id: number; x: number; y: number }[]>([]);
 
   const { state: gamificationState } = useGamification();
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       const fresh = normalizeRobotConfig(initialConfig || DEFAULT_AVATAR_CONFIG);
       setConfig(fresh);
       setActiveMood(fresh.customPose || "idle");
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, initialConfig]);
 
   if (!isOpen) return null;
